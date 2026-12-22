@@ -1,0 +1,490 @@
+/* ===== 备忘待办 memo-todo · 页面交互 =====
+ * 三个标签页：清单（分组清单勾选）/ 便签（自由卡片）/ 我的（同步说明与备份）。
+ * 底部 FAB 随标签页切换动作：清单页=新建清单，便签页=新建便签，我的页隐藏。
+ */
+(function () {
+  'use strict';
+
+  var VERSION = window.MT.version;
+  var S = window.MT.store;
+
+  var state = { tab: 'lists' }; // lists | notes | me
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) {
+    return String(s).replace(/[&<>"]/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c];
+    });
+  }
+
+  var toastTimer = null;
+  function toast(msg) {
+    var t = $('toast');
+    t.textContent = msg;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1800);
+  }
+
+  /* ---------- 弹层 / 确认框 ---------- */
+  function openSheet(html) {
+    // 换新 sheetBody 节点：丢弃上一次弹层遗留的监听器
+    var old = $('sheetBody');
+    var fresh = old.cloneNode(false);
+    fresh.innerHTML = html;
+    old.parentNode.replaceChild(fresh, old);
+    $('sheetMask').classList.add('show');
+  }
+  function closeSheet() {
+    $('sheetMask').classList.remove('show');
+    $('sheetBody').innerHTML = '';
+  }
+  var confirmCb = null;
+  function confirmDo(title, msg, danger, cb) {
+    $('modalTitle').textContent = title;
+    $('modalMsg').textContent = msg;
+    var ok = $('modalOk');
+    ok.classList.toggle('danger', !!danger);
+    confirmCb = cb;
+    $('modalMask').classList.add('show');
+  }
+  function closeModal() {
+    $('modalMask').classList.remove('show');
+    confirmCb = null;
+  }
+
+  /* ---------- 渲染：清单页 ---------- */
+  function renderLists() {
+    var st = S.stats();
+    $('statPending').textContent = st.pending;
+    $('statDone').textContent = st.done;
+    $('statLists').textContent = st.lists;
+    $('statNotes').textContent = st.notes;
+
+    var wrap = $('listsWrap');
+    if (!S.lists.length) {
+      wrap.innerHTML = '<div class="empty-tip"><div class="empty-art">🗒️</div>' +
+        '还没有清单<br>点右下角「＋ 清单」开始</div>';
+      return;
+    }
+    var html = '';
+    S.lists.forEach(function (l) {
+      var total = l.items.length;
+      var doneN = l.items.filter(function (it) { return it.done; }).length;
+      var undone = l.items.filter(function (it) { return !it.done; });
+      var doneIts = l.items.filter(function (it) { return it.done; });
+      var ordered = undone.concat(doneIts); // 未完成在前（各自保持原顺序）
+      html += '<div class="list-card" data-lid="' + l.id + '">';
+      html += '<div class="lc-head" data-act="head">' +
+        '<span class="lc-emoji">' + esc(l.emoji) + '</span>' +
+        '<span class="lc-name">' + esc(l.name) + '</span>' +
+        '<span class="lc-count">' + (total ? doneN + '/' + total : '空') + '</span>' +
+        '<span class="lc-more">⋯</span></div>';
+      if (total) {
+        html += '<div class="lc-items">';
+        ordered.forEach(function (it) {
+          html += '<div class="td-row' + (it.done ? ' done' : '') + '" data-iid="' + it.id + '">' +
+            '<span class="td-check" data-act="toggle">' + (it.done ? '✓' : '') + '</span>' +
+            '<span class="td-text">' + esc(it.text) + '</span></div>';
+        });
+        html += '</div>';
+      }
+      html += '<button class="lc-add" data-act="addItem">＋ 添加条目</button>';
+      html += '</div>';
+    });
+    wrap.innerHTML = html;
+    $('dataVer').textContent = S.metaLists.ver || '';
+  }
+
+  /* ---------- 渲染：便签页 ---------- */
+  function renderNotes() {
+    var wrap = $('notesWrap');
+    if (!S.notes.length) {
+      wrap.innerHTML = '<div class="empty-tip"><div class="empty-art">🗒️</div>' +
+        '还没有便签<br>点右下角「＋ 便签」随手记一张</div>';
+      return;
+    }
+    var arr = S.notes.slice();
+    arr.sort(function (a, b) {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return b.ts - a.ts;
+    });
+    var html = '<div class="notes-grid">';
+    arr.forEach(function (n) {
+      var d = n.ts ? new Date(n.ts) : null;
+      var dateTxt = d ? (d.getMonth() + 1) + '月' + d.getDate() + '日' : '';
+      html += '<div class="note-card note-' + n.color + (n.pinned ? ' pinned' : '') + '" data-nid="' + n.id + '">' +
+        (n.pinned ? '<span class="pin-mark">📌</span>' : '') +
+        '<div class="note-text">' + esc(n.text) + '</div>' +
+        (dateTxt ? '<div class="note-date">' + dateTxt + '</div>' : '') +
+        '</div>';
+    });
+    html += '</div>';
+    wrap.innerHTML = html;
+  }
+
+  /* ---------- 渲染：我的页 ---------- */
+  function renderMe() {
+    var server = window.XJ ? window.XJ.getServer() : '';
+    var syncOn = window.XJSync && window.XJSync.state.on;
+    $('meServer').textContent = server || '（本机模式）';
+    $('meSyncState').textContent = syncOn ? '已连接，自动同步中' : '本地模式（未连接数据中心）';
+    $('meVer').textContent = VERSION;
+    $('dataVer').textContent = S.metaLists.ver || '';
+  }
+
+  function render() {
+    document.querySelectorAll('.tabbar button').forEach(function (b) {
+      b.classList.toggle('on', b.dataset.tab === state.tab);
+    });
+    document.querySelectorAll('.view').forEach(function (v) {
+      v.classList.toggle('active', v.id === 'view-' + state.tab);
+    });
+    var fab = $('fab');
+    if (state.tab === 'lists') { fab.style.display = ''; fab.textContent = '＋ 清单'; }
+    else if (state.tab === 'notes') { fab.style.display = ''; fab.textContent = '＋ 便签'; }
+    else fab.style.display = 'none';
+    if (state.tab === 'lists') renderLists();
+    else if (state.tab === 'notes') renderNotes();
+    else renderMe();
+  }
+
+  /* ---------- 表单弹层 ---------- */
+  function emojiChips(sel) {
+    var html = '<div class="emoji-chips">';
+    S.EMOJIS.forEach(function (e) {
+      html += '<button type="button" data-emoji="' + e + '"' + (e === sel ? ' class="on"' : '') + '>' + e + '</button>';
+    });
+    return html + '</div>';
+  }
+  function colorChips(sel) {
+    var html = '<div class="color-chips">';
+    S.COLORS.forEach(function (c) {
+      html += '<button type="button" data-color="' + c + '" class="swatch note-' + c + (c === sel ? ' on' : '') + '"></button>';
+    });
+    return html + '</div>';
+  }
+
+  function sheetNewList() {
+    openSheet(
+      '<div class="f-title">新建清单</div>' +
+      '<div class="f-sub">例如：买菜、装修待办、旅行清单…</div>' +
+      '<div class="f-field"><label>清单名称</label><input id="fName" class="f-input" maxlength="20" placeholder="清单名称"></div>' +
+      '<div class="f-field"><label>图标</label>' + emojiChips('📋') + '</div>' +
+      '<button id="fSave" class="btn primary block f-submit">创建</button>'
+    );
+    var picked = '📋';
+    $('sheetBody').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-emoji]');
+      if (!b) return;
+      picked = b.dataset.emoji;
+      $('sheetBody').querySelectorAll('[data-emoji]').forEach(function (x) { x.classList.toggle('on', x === b); });
+    });
+    $('fName').focus();
+    function save() {
+      var name = $('fName').value.trim();
+      if (!name) { toast('请输入清单名称'); return; }
+      S.listAdd(name, picked);
+      closeSheet();
+      toast('已创建「' + name + '」');
+    }
+    $('fSave').addEventListener('click', save);
+    $('fName').addEventListener('keydown', function (e) { if (e.key === 'Enter') save(); });
+  }
+
+  function sheetEditList(lid) {
+    var l = S.list(lid);
+    if (!l) return;
+    var doneN = l.items.filter(function (it) { return it.done; }).length;
+    openSheet(
+      '<div class="f-title">编辑清单</div>' +
+      '<div class="f-sub">' + esc(l.name) + ' · 共 ' + l.items.length + ' 项，已完成 ' + doneN + ' 项</div>' +
+      '<div class="f-field"><label>清单名称</label><input id="fName" class="f-input" maxlength="20" value="' + esc(l.name) + '"></div>' +
+      '<div class="f-field"><label>图标</label>' + emojiChips(l.emoji) + '</div>' +
+      '<div class="f-acts2">' +
+      '<button id="fClearDone" class="btn">清空已完成' + (doneN ? '（' + doneN + '）' : '') + '</button>' +
+      '<button id="fDelList" class="btn danger">删除清单</button></div>' +
+      '<button id="fSave" class="btn primary block f-submit">保存</button>'
+    );
+    var picked = l.emoji;
+    $('sheetBody').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-emoji]');
+      if (!b) return;
+      picked = b.dataset.emoji;
+      $('sheetBody').querySelectorAll('[data-emoji]').forEach(function (x) { x.classList.toggle('on', x === b); });
+    });
+    $('fSave').addEventListener('click', function () {
+      var name = $('fName').value.trim();
+      if (!name) { toast('请输入清单名称'); return; }
+      S.listUpdate(lid, { name: name, emoji: picked });
+      closeSheet();
+      toast('已保存');
+    });
+    $('fClearDone').addEventListener('click', function () {
+      if (!doneN) { toast('没有已完成的条目'); return; }
+      S.clearDone(lid);
+      closeSheet();
+      toast('已清空 ' + doneN + ' 项');
+    });
+    $('fDelList').addEventListener('click', function () {
+      closeModal();
+      confirmDo('删除清单', '将删除「' + l.name + '」及其全部条目，并同步到其他设备，确定？', true, function () {
+        S.listRemove(lid);
+        closeSheet();
+        toast('已删除');
+      });
+    });
+    $('fName').focus();
+  }
+
+  function sheetAddItem(lid) {
+    openSheet(
+      '<div class="f-title">添加条目</div>' +
+      '<div class="f-sub">添加到「' + esc(S.list(lid).name) + '」</div>' +
+      '<div class="f-field"><input id="fText" class="f-input" maxlength="100" placeholder="要做什么？"></div>' +
+      '<button id="fSave" class="btn primary block f-submit">添加</button>'
+    );
+    $('fText').focus();
+    function save() {
+      var t = $('fText').value.trim();
+      if (!t) { toast('请输入内容'); return; }
+      S.itemAdd(lid, t);
+      $('fText').value = '';
+      $('fText').focus();
+      toast('已添加');
+    }
+    $('fSave').addEventListener('click', save);
+    $('fText').addEventListener('keydown', function (e) { if (e.key === 'Enter') save(); });
+  }
+
+  function sheetEditItem(lid, iid) {
+    var l = S.list(lid);
+    var it = null;
+    if (l) l.items.forEach(function (x) { if (x.id === iid) it = x; });
+    if (!it) return;
+    openSheet(
+      '<div class="f-title">编辑条目</div>' +
+      '<div class="f-field"><input id="fText" class="f-input" maxlength="100" value="' + esc(it.text) + '"></div>' +
+      '<div class="f-acts2"><button id="fToggle" class="btn">' + (it.done ? '标为未完成' : '标为已完成') + '</button>' +
+      '<button id="fDel" class="btn danger">删除</button></div>' +
+      '<button id="fSave" class="btn primary block f-submit">保存</button>'
+    );
+    $('fSave').addEventListener('click', function () {
+      var t = $('fText').value.trim();
+      if (!t) { toast('请输入内容'); return; }
+      S.itemUpdate(lid, iid, t);
+      closeSheet();
+      toast('已保存');
+    });
+    $('fToggle').addEventListener('click', function () {
+      S.itemToggle(lid, iid);
+      closeSheet();
+    });
+    $('fDel').addEventListener('click', function () {
+      S.itemRemove(lid, iid);
+      closeSheet();
+      toast('已删除');
+    });
+  }
+
+  function sheetNewNote() {
+    openSheet(
+      '<div class="f-title">新便签</div>' +
+      '<div class="f-sub">随手记：购物灵感、家庭安排、想吃的菜…</div>' +
+      '<div class="f-field"><textarea id="fText" class="f-textarea" maxlength="500" placeholder="写点什么…"></textarea></div>' +
+      '<div class="f-field"><label>颜色</label>' + colorChips('yellow') + '</div>' +
+      '<button id="fSave" class="btn primary block f-submit">保存</button>'
+    );
+    var picked = 'yellow';
+    $('sheetBody').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-color]');
+      if (!b) return;
+      picked = b.dataset.color;
+      $('sheetBody').querySelectorAll('[data-color]').forEach(function (x) { x.classList.toggle('on', x === b); });
+    });
+    $('fText').focus();
+    $('fSave').addEventListener('click', function () {
+      var t = $('fText').value.trim();
+      if (!t) { toast('写点内容再保存'); return; }
+      S.noteAdd(t, picked);
+      closeSheet();
+      toast('已保存便签');
+    });
+  }
+
+  function sheetEditNote(nid) {
+    var n = S.note(nid);
+    if (!n) return;
+    openSheet(
+      '<div class="f-title">编辑便签</div>' +
+      '<div class="f-field"><textarea id="fText" class="f-textarea" maxlength="500">' + esc(n.text) + '</textarea></div>' +
+      '<div class="f-field"><label>颜色</label>' + colorChips(n.color) + '</div>' +
+      '<div class="f-acts2"><button id="fPin" class="btn">' + (n.pinned ? '取消置顶' : '📌 置顶') + '</button>' +
+      '<button id="fDel" class="btn danger">删除</button></div>' +
+      '<button id="fSave" class="btn primary block f-submit">保存</button>'
+    );
+    var picked = n.color;
+    $('sheetBody').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-color]');
+      if (!b) return;
+      picked = b.dataset.color;
+      $('sheetBody').querySelectorAll('[data-color]').forEach(function (x) { x.classList.toggle('on', x === b); });
+    });
+    $('fSave').addEventListener('click', function () {
+      var t = $('fText').value.trim();
+      if (!t) { toast('写点内容再保存'); return; }
+      S.noteUpdate(nid, { text: t, color: picked });
+      closeSheet();
+      toast('已保存');
+    });
+    $('fPin').addEventListener('click', function () {
+      S.noteUpdate(nid, { pinned: !n.pinned });
+      closeSheet();
+      toast(n.pinned ? '已取消置顶' : '已置顶');
+    });
+    $('fDel').addEventListener('click', function () {
+      closeModal();
+      confirmDo('删除便签', '删除后并同步到其他设备，确定？', true, function () {
+        S.noteRemove(nid);
+        closeSheet();
+        toast('已删除');
+      });
+    });
+  }
+
+  /* ---------- 备份 ---------- */
+  function exportBackup() {
+    var name = 'memo-todo_' + S.todayStr().replace(/-/g, '') + '_v' + VERSION + '.json';
+    var json = JSON.stringify(S.exportJSON(), null, 2);
+    if (window.AndroidBridge && window.AndroidBridge.saveBackup) {
+      try {
+        window.AndroidBridge.saveBackup(json, name);
+        toast('已保存到 bak 目录：' + name);
+        return;
+      } catch (e) { /* 回退浏览器下载 */ }
+    }
+    var blob = new Blob([json], { type: 'application/json' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 3000);
+    toast('已下载备份文件');
+  }
+
+  function bindImport() {
+    $('importInput').addEventListener('change', function () {
+      var file = this.files[0];
+      this.value = '';
+      if (!file) return;
+      var reader = new FileReader();
+      reader.onload = function () {
+        var obj = null;
+        try { obj = JSON.parse(reader.result); } catch (e) { /* 忽略 */ }
+        if (!obj || (!Array.isArray(obj.lists) && !Array.isArray(obj.notes))) {
+          toast('备份文件格式不对');
+          return;
+        }
+        confirmDo('导入备份', '将按 id 并集合并到现有数据（不覆盖已有内容），确定？', false, function () {
+          S.importJSON(obj);
+          toast('导入完成');
+        });
+      };
+      reader.readAsText(file, 'utf-8');
+    });
+  }
+
+  /* ---------- 事件绑定 ---------- */
+  function bind() {
+    document.querySelectorAll('.tabbar button').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state.tab = b.dataset.tab;
+        render();
+      });
+    });
+
+    $('fab').addEventListener('click', function () {
+      if (state.tab === 'lists') sheetNewList();
+      else if (state.tab === 'notes') sheetNewNote();
+    });
+
+    $('btnHome').addEventListener('click', function () {
+      if (window.XJ) location.href = '../../index.html';
+    });
+
+    // 清单页事件委托
+    $('listsWrap').addEventListener('click', function (e) {
+      var card = e.target.closest('.list-card');
+      if (!card) return;
+      var lid = card.dataset.lid;
+      var act = e.target.closest('[data-act]');
+      if (!act) return;
+      var a = act.dataset.act;
+      if (a === 'toggle') {
+        var row = act.closest('.td-row');
+        S.itemToggle(lid, row.dataset.iid);
+      } else if (a === 'addItem') {
+        sheetAddItem(lid);
+      } else if (a === 'head') {
+        if (e.target.closest('.lc-more')) sheetEditList(lid);
+        else sheetAddItem(lid); // 点头部其他区域 = 快捷加条目
+      }
+    });
+    // 条目文本点击 = 编辑
+    $('listsWrap').addEventListener('click', function (e) {
+      var txt = e.target.closest('.td-text');
+      if (!txt) return;
+      var card = txt.closest('.list-card');
+      var row = txt.closest('.td-row');
+      sheetEditItem(card.dataset.lid, row.dataset.iid);
+    });
+
+    // 便签页：点卡片编辑
+    $('notesWrap').addEventListener('click', function (e) {
+      var card = e.target.closest('.note-card');
+      if (card) sheetEditNote(card.dataset.nid);
+    });
+
+    // 我的页
+    $('opHome').addEventListener('click', function () {
+      if (window.XJ) location.href = '../../index.html';
+    });
+    $('opExport').addEventListener('click', exportBackup);
+    $('opImport').addEventListener('click', function () { $('importInput').click(); });
+    $('opClear').addEventListener('click', function () {
+      confirmDo('清空数据', '将删除全部清单与便签并同步到其他设备，确定？', true, function () {
+        S.clearAll();
+        toast('已清空');
+      });
+    });
+
+    bindImport();
+
+    // 弹层关闭
+    $('sheetMask').addEventListener('click', function (e) {
+      if (e.target === this) closeSheet();
+    });
+    $('modalCancel').addEventListener('click', closeModal);
+    $('modalOk').addEventListener('click', function () {
+      var cb = confirmCb;
+      closeModal();
+      if (cb) cb();
+    });
+  }
+
+  function init() {
+    bind();
+    render();
+    S.onChange = render;
+    if (window.XJSync) {
+      window.XJSync.onChange = render;
+      window.XJSync.init();
+    }
+    window.addEventListener('focus', render);
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) render();
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();
