@@ -8,7 +8,33 @@
   var VERSION = window.MT.version;
   var S = window.MT.store;
 
-  var state = { tab: 'lists' }; // lists | notes | me
+  var state = { tab: 'lists', qLists: '', qNotes: '' }; // tab: lists | notes | me
+
+  /* ---------- 清单折叠（纯 UI 偏好，不同步） ---------- */
+  var KEY_FOLD = 'mt_fold_v1';
+  var folded = (function () {
+    try { return JSON.parse(localStorage.getItem(KEY_FOLD)) || {}; } catch (e) { return {}; }
+  })();
+  function saveFold() {
+    try { localStorage.setItem(KEY_FOLD, JSON.stringify(folded)); } catch (e) { /* 忽略 */ }
+  }
+  function toggleFold(lid) {
+    if (folded[lid]) delete folded[lid];
+    else folded[lid] = true;
+    saveFold();
+    renderLists();
+  }
+
+  /* ---------- 搜索高亮 ---------- */
+  function hl(text, q) {
+    if (!q) return esc(text);
+    var lt = text.toLowerCase(), lq = q.toLowerCase(), out = '', i = 0, idx;
+    while ((idx = lt.indexOf(lq, i)) >= 0) {
+      out += esc(text.slice(i, idx)) + '<mark>' + esc(text.slice(idx, idx + q.length)) + '</mark>';
+      i = idx + q.length;
+    }
+    return out + esc(text.slice(i));
+  }
 
   function $(id) { return document.getElementById(id); }
   function esc(s) {
@@ -67,31 +93,45 @@
         '还没有清单<br>点右下角「＋ 清单」开始</div>';
       return;
     }
+    var q = state.qLists.trim().toLowerCase();
+    var shown = 0;
     var html = '';
     S.lists.forEach(function (l) {
       var total = l.items.length;
       var doneN = l.items.filter(function (it) { return it.done; }).length;
-      var undone = l.items.filter(function (it) { return !it.done; });
-      var doneIts = l.items.filter(function (it) { return it.done; });
+      // 搜索模式：只显示匹配条目，忽略折叠；无匹配条目的清单整卡隐藏
+      var items = l.items;
+      if (q) {
+        items = l.items.filter(function (it) { return it.text.toLowerCase().indexOf(q) >= 0; });
+        if (!items.length) return;
+      }
+      shown++;
+      var undone = items.filter(function (it) { return !it.done; });
+      var doneIts = items.filter(function (it) { return it.done; });
       var ordered = undone.concat(doneIts); // 未完成在前（各自保持原顺序）
-      html += '<div class="list-card" data-lid="' + l.id + '">';
+      html += '<div class="list-card' + (!q && folded[l.id] ? ' folded' : '') + '" data-lid="' + l.id + '">';
       html += '<div class="lc-head" data-act="head">' +
         '<span class="lc-emoji">' + esc(l.emoji) + '</span>' +
         '<span class="lc-name">' + esc(l.name) + '</span>' +
-        '<span class="lc-count">' + (total ? doneN + '/' + total : '空') + '</span>' +
+        '<span class="lc-count">' + (total ? (q ? items.length + '/' + total : doneN + '/' + total) : '空') + '</span>' +
+        '<span class="lc-fold">▼</span>' +
         '<span class="lc-more">⋯</span></div>';
       if (total) {
         html += '<div class="lc-items">';
         ordered.forEach(function (it) {
           html += '<div class="td-row' + (it.done ? ' done' : '') + '" data-iid="' + it.id + '">' +
             '<span class="td-check" data-act="toggle">' + (it.done ? '✓' : '') + '</span>' +
-            '<span class="td-text">' + esc(it.text) + '</span></div>';
+            '<span class="td-text">' + hl(it.text, q) + '</span></div>';
         });
         html += '</div>';
       }
       html += '<button class="lc-add" data-act="addItem">＋ 添加条目</button>';
       html += '</div>';
     });
+    if (!shown) {
+      wrap.innerHTML = '<div class="empty-tip"><div class="empty-art">🔍</div>没有匹配「' + esc(state.qLists.trim()) + '」的条目</div>';
+      return;
+    }
     wrap.innerHTML = html;
     $('dataVer').textContent = S.metaLists.ver || '';
   }
@@ -104,7 +144,13 @@
         '还没有便签<br>点右下角「＋ 便签」随手记一张</div>';
       return;
     }
+    var q = state.qNotes.trim().toLowerCase();
     var arr = S.notes.slice();
+    if (q) arr = arr.filter(function (n) { return n.text.toLowerCase().indexOf(q) >= 0; });
+    if (!arr.length) {
+      wrap.innerHTML = '<div class="empty-tip"><div class="empty-art">🔍</div>没有匹配「' + esc(state.qNotes.trim()) + '」的便签</div>';
+      return;
+    }
     arr.sort(function (a, b) {
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
       return b.ts - a.ts;
@@ -115,7 +161,7 @@
       var dateTxt = d ? (d.getMonth() + 1) + '月' + d.getDate() + '日' : '';
       html += '<div class="note-card note-' + n.color + (n.pinned ? ' pinned' : '') + '" data-nid="' + n.id + '">' +
         (n.pinned ? '<span class="pin-mark">📌</span>' : '') +
-        '<div class="note-text">' + esc(n.text) + '</div>' +
+        '<div class="note-text">' + hl(n.text, q) + '</div>' +
         (dateTxt ? '<div class="note-date">' + dateTxt + '</div>' : '') +
         '</div>';
     });
@@ -230,6 +276,7 @@
       closeModal();
       confirmDo('删除清单', '将删除「' + l.name + '」及其全部条目，并同步到其他设备，确定？', true, function () {
         S.listRemove(lid);
+        if (folded[lid]) { delete folded[lid]; saveFold(); } // 清理孤儿折叠记录
         closeSheet();
         toast('已删除');
       });
@@ -395,6 +442,22 @@
   }
 
   /* ---------- 事件绑定 ---------- */
+  function bindSearch(inputId, clearId, stateKey) {
+    $(inputId).addEventListener('input', function () {
+      state[stateKey] = this.value;
+      $(clearId).style.display = this.value ? '' : 'none';
+      if (stateKey === 'qLists') renderLists();
+      else renderNotes();
+    });
+    $(clearId).addEventListener('click', function () {
+      $(inputId).value = '';
+      state[stateKey] = '';
+      $(clearId).style.display = 'none';
+      if (stateKey === 'qLists') renderLists();
+      else renderNotes();
+    });
+  }
+
   function bind() {
     document.querySelectorAll('.tabbar button').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -427,7 +490,7 @@
         sheetAddItem(lid);
       } else if (a === 'head') {
         if (e.target.closest('.lc-more')) sheetEditList(lid);
-        else sheetAddItem(lid); // 点头部其他区域 = 快捷加条目
+        else toggleFold(lid); // 单击头部 = 折叠/展开
       }
     });
     // 条目文本点击 = 编辑
@@ -438,6 +501,10 @@
       var row = txt.closest('.td-row');
       sheetEditItem(card.dataset.lid, row.dataset.iid);
     });
+
+    // 搜索框（清单条目 / 便签）
+    bindSearch('qLists', 'qListsClear', 'qLists');
+    bindSearch('qNotes', 'qNotesClear', 'qNotes');
 
     // 便签页：点卡片编辑
     $('notesWrap').addEventListener('click', function (e) {

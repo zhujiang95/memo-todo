@@ -97,6 +97,31 @@ input, textarea, select { font-family: inherit; }
 .stat-box.lists b { color: #b98a1f; }
 .stat-box.notes b { color: #cf6a3f; }
 
+/* ===== 搜索框 ===== */
+.search-bar {
+  display: flex; align-items: center; gap: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  box-shadow: var(--shadow-sm);
+}
+.search-bar .s-icon { flex: none; font-size: 14px; opacity: .7; }
+.search-bar input {
+  flex: 1; min-width: 0;
+  border: none; outline: none; background: transparent;
+  font-size: 14px; color: var(--ink);
+}
+.search-bar input::-webkit-search-cancel-button { display: none; }
+.search-bar .s-clear {
+  flex: none; width: 22px; height: 22px;
+  border: none; border-radius: 50%;
+  background: var(--bg); color: var(--muted);
+  font-size: 12px; line-height: 1;
+}
+mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; }
+
 /* ===== 清单卡片 ===== */
 .list-card {
   background: var(--surface);
@@ -109,6 +134,7 @@ input, textarea, select { font-family: inherit; }
 .lc-head {
   display: flex; align-items: center; gap: 9px;
   padding: 12px 13px 8px;
+  cursor: pointer;
 }
 .lc-emoji {
   width: 32px; height: 32px; flex: none;
@@ -120,6 +146,9 @@ input, textarea, select { font-family: inherit; }
 .lc-name { flex: 1; min-width: 0; font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lc-count { flex: none; font-size: 11px; color: var(--muted); background: var(--bg); border: 1px solid var(--line); padding: 2px 9px; border-radius: 999px; }
 .lc-more { flex: none; font-size: 16px; color: var(--muted); padding: 2px 6px; }
+.lc-fold { flex: none; font-size: 10px; color: var(--muted); transition: transform .2s; }
+.list-card.folded .lc-fold { transform: rotate(-90deg); }
+.list-card.folded .lc-items { display: none; } /* 折叠只收条目区，保留「＋ 添加条目」入口 */
 .lc-items { padding: 0 6px; }
 .td-row {
   display: flex; align-items: center; gap: 11px;

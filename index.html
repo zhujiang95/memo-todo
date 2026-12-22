@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>备忘待办</title>
-<link rel="stylesheet" href="css/style.css?v=20261222a">
+<link rel="stylesheet" href="css/style.css?v=20261222c">
 </head>
 <body>
 
@@ -34,11 +34,15 @@
         <div class="stat-box lists"><b id="statLists">0</b><span>清单</span></div>
         <div class="stat-box notes"><b id="statNotes">0</b><span>便签</span></div>
       </div>
+      <div class="search-bar"><span class="s-icon">🔍</span><input id="qLists" type="search" placeholder="搜索条目…" autocomplete="off"><button class="s-clear" id="qListsClear" style="display:none">✕</button></div>
       <div id="listsWrap"></div>
     </div>
   </section>
   <section class="view" id="view-notes">
-    <div class="scroll-area" id="notesWrap"></div>
+    <div class="scroll-area">
+      <div class="search-bar"><span class="s-icon">🔍</span><input id="qNotes" type="search" placeholder="搜索便签…" autocomplete="off"><button class="s-clear" id="qNotesClear" style="display:none">✕</button></div>
+      <div id="notesWrap"></div>
+    </div>
   </section>
   <section class="view" id="view-me">
     <div class="scroll-area" id="meWrap">
@@ -127,7 +131,7 @@
 <!-- 宿主环境（小家庭加载时存在；独立运行时 404 忽略） -->
 <script src="../../js/host.js?v=1.1.4"></script>
 <script src="../../js/sync.js?v=1.1.4"></script>
-<script src="js/store.js?v=20261222b"></script>
-<script src="js/app.js?v=20261222b"></script>
+<script src="js/store.js?v=20261222c"></script>
+<script src="js/app.js?v=20261222c"></script>
 </body>
 </html>
