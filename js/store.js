@@ -154,6 +154,7 @@ window.MT.version = '1.0.0';
     if (which === 'lists') { store.metaLists = meta; persistLists(); }
     else { store.metaNotes = meta; persistNotes(); }
     if (window.XJSync) window.XJSync.markDirty(which === 'lists' ? SEC_LISTS : SEC_NOTES);
+    if (store.onChange) store.onChange(); // 本地写操作即时刷新 UI
   }
 
   /* ---------- 冲突合并 ---------- */
