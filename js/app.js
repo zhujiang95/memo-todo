@@ -1,6 +1,6 @@
 /* ===== 备忘待办 memo-todo · 页面交互 =====
- * 三个标签页：清单（分组清单勾选）/ 便签（自由卡片）/ 我的（同步说明与备份）。
- * 底部 FAB 随标签页切换动作：清单页=新建清单，便签页=新建便签，我的页隐藏。
+ * 四个标签页：清单（分组清单勾选）/ 便签（自由卡片）/ 四象限（未完成条目按象限聚合）/ 我的（同步说明与备份）。
+ * 底部 FAB 随标签页切换动作：清单页=新建清单，便签页=新建便签，四象限/我的页隐藏。
  */
 (function () {
   'use strict';
@@ -8,7 +8,15 @@
   var VERSION = window.MT.version;
   var S = window.MT.store;
 
-  var state = { tab: 'lists', qLists: '', qNotes: '' }; // tab: lists | notes | me
+  var state = { tab: 'lists', qLists: '', qNotes: '' }; // tab: lists | notes | quad | me
+
+  /* ---------- 四象限定义（0~3，与 store 的 item.q 对应） ---------- */
+  var QUADS = [
+    { q: 0, name: '重要且紧急', icon: '🔥' },
+    { q: 1, name: '重要不紧急', icon: '⭐' },
+    { q: 2, name: '紧急不重要', icon: '⚡' },
+    { q: 3, name: '不紧急不重要', icon: '🍂' }
+  ];
 
   /* ---------- 清单折叠（纯 UI 偏好，不同步） ---------- */
   var KEY_FOLD = 'mt_fold_v1';
@@ -169,6 +177,27 @@
     wrap.innerHTML = html;
   }
 
+  /* ---------- 渲染：四象限页 ---------- */
+  function renderQuad() {
+    var agg = S.quadrantItems();
+    var html = '';
+    QUADS.forEach(function (qd) {
+      var arr = agg[qd.q];
+      html += '<div class="quad-cell q' + qd.q + '">' +
+        '<div class="qc-head"><b>' + qd.icon + ' ' + qd.name + '</b>' +
+        '<span class="qc-count">' + arr.length + '</span></div><div class="qc-items">';
+      if (!arr.length) html += '<div class="qc-empty">暂无</div>';
+      arr.forEach(function (r) {
+        html += '<div class="q-row" data-lid="' + r.listId + '" data-iid="' + r.item.id + '">' +
+          '<span class="td-check" data-act="qtoggle"></span>' +
+          '<span class="q-main"><span class="q-list">' + esc(r.listName) + '</span>' +
+          '<span class="q-text">' + esc(r.item.text) + '</span></span></div>';
+      });
+      html += '</div></div>';
+    });
+    $('quadWrap').innerHTML = html;
+  }
+
   /* ---------- 渲染：我的页 ---------- */
   function renderMe() {
     var server = window.XJ ? window.XJ.getServer() : '';
@@ -192,6 +221,7 @@
     else fab.style.display = 'none';
     if (state.tab === 'lists') renderLists();
     else if (state.tab === 'notes') renderNotes();
+    else if (state.tab === 'quad') renderQuad();
     else renderMe();
   }
 
@@ -207,6 +237,13 @@
     var html = '<div class="color-chips">';
     S.COLORS.forEach(function (c) {
       html += '<button type="button" data-color="' + c + '" class="swatch note-' + c + (c === sel ? ' on' : '') + '"></button>';
+    });
+    return html + '</div>';
+  }
+  function quadChips(sel) {
+    var html = '<div class="quad-chips">';
+    QUADS.forEach(function (qd) {
+      html += '<button type="button" data-q="' + qd.q + '" class="qchip q' + qd.q + (qd.q === sel ? ' on' : '') + '">' + qd.name + '</button>';
     });
     return html + '</div>';
   }
@@ -289,13 +326,21 @@
       '<div class="f-title">添加条目</div>' +
       '<div class="f-sub">添加到「' + esc(S.list(lid).name) + '」</div>' +
       '<div class="f-field"><input id="fText" class="f-input" maxlength="100" placeholder="要做什么？"></div>' +
+      '<div class="f-field"><label>象限</label>' + quadChips(1) + '</div>' +
       '<button id="fSave" class="btn primary block f-submit">添加</button>'
     );
+    var picked = 1;
+    $('sheetBody').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-q]');
+      if (!b) return;
+      picked = +b.dataset.q;
+      $('sheetBody').querySelectorAll('[data-q]').forEach(function (x) { x.classList.toggle('on', x === b); });
+    });
     $('fText').focus();
     function save() {
       var t = $('fText').value.trim();
       if (!t) { toast('请输入内容'); return; }
-      S.itemAdd(lid, t);
+      S.itemAdd(lid, t, picked);
       $('fText').value = '';
       $('fText').focus();
       toast('已添加');
@@ -309,23 +354,62 @@
     var it = null;
     if (l) l.items.forEach(function (x) { if (x.id === iid) it = x; });
     if (!it) return;
+    var curQ = [0, 1, 2, 3].indexOf(it.q) >= 0 ? it.q : 1;
     openSheet(
       '<div class="f-title">编辑条目</div>' +
       '<div class="f-field"><input id="fText" class="f-input" maxlength="100" value="' + esc(it.text) + '"></div>' +
+      '<div class="f-field"><label>象限</label>' + quadChips(curQ) + '</div>' +
       '<div class="f-acts2"><button id="fToggle" class="btn">' + (it.done ? '标为未完成' : '标为已完成') + '</button>' +
       '<button id="fDel" class="btn danger">删除</button></div>' +
       '<button id="fSave" class="btn primary block f-submit">保存</button>'
     );
+    var picked = curQ;
+    $('sheetBody').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-q]');
+      if (!b) return;
+      picked = +b.dataset.q;
+      $('sheetBody').querySelectorAll('[data-q]').forEach(function (x) { x.classList.toggle('on', x === b); });
+    });
     $('fSave').addEventListener('click', function () {
       var t = $('fText').value.trim();
       if (!t) { toast('请输入内容'); return; }
       S.itemUpdate(lid, iid, t);
+      if (picked !== curQ) S.itemSetQuadrant(lid, iid, picked);
       closeSheet();
       toast('已保存');
     });
     $('fToggle').addEventListener('click', function () {
       S.itemToggle(lid, iid);
       closeSheet();
+    });
+    $('fDel').addEventListener('click', function () {
+      S.itemRemove(lid, iid);
+      closeSheet();
+      toast('已删除');
+    });
+  }
+
+  /* ---------- 四象限：条目菜单（移动象限 / 删除） ---------- */
+  function sheetQuadMenu(lid, iid) {
+    var l = S.list(lid);
+    var it = null;
+    if (l) l.items.forEach(function (x) { if (x.id === iid) it = x; });
+    if (!it) return;
+    var curQ = [0, 1, 2, 3].indexOf(it.q) >= 0 ? it.q : 1;
+    var html = '<div class="f-title">移动到象限</div>' +
+      '<div class="f-sub">' + esc(it.text) + '</div><div class="quad-menu">';
+    QUADS.forEach(function (qd) {
+      html += '<button type="button" data-q="' + qd.q + '" class="qm-btn q' + qd.q + (qd.q === curQ ? ' cur' : '') + '">' +
+        qd.icon + ' ' + qd.name + (qd.q === curQ ? ' · 当前' : '') + '</button>';
+    });
+    html += '</div><button id="fDel" class="btn danger block f-submit">删除条目</button>';
+    openSheet(html);
+    $('sheetBody').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-q]');
+      if (!b) return;
+      S.itemSetQuadrant(lid, iid, +b.dataset.q);
+      closeSheet();
+      toast('已移至' + QUADS[+b.dataset.q].name);
     });
     $('fDel').addEventListener('click', function () {
       S.itemRemove(lid, iid);
@@ -510,6 +594,14 @@
     $('notesWrap').addEventListener('click', function (e) {
       var card = e.target.closest('.note-card');
       if (card) sheetEditNote(card.dataset.nid);
+    });
+
+    // 四象限页：点圆圈完成，点条目弹菜单
+    $('quadWrap').addEventListener('click', function (e) {
+      var row = e.target.closest('.q-row');
+      if (!row) return;
+      if (e.target.closest('[data-act="qtoggle"]')) S.itemToggle(row.dataset.lid, row.dataset.iid);
+      else sheetQuadMenu(row.dataset.lid, row.dataset.iid);
     });
 
     // 我的页

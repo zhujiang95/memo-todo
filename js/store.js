@@ -3,7 +3,8 @@
  * 按 seq 分区协议同步双分区：todo.lists（清单+条目）/ todo.notes（自由便签）。
  * 独立运行（直接打开模块页）为纯 localStorage，无服务器配置。
  * 数据模型：
- *   list = { id, name, emoji, items: [{ id, text, done, ts }], createdAt }
+ *   list = { id, name, emoji, items: [{ id, text, done, q, ts }], createdAt }
+ *   item.q = 象限：0=重要且紧急 1=重要不紧急 2=紧急不重要 3=不紧急不重要（缺省/非法视为 1）
  *   note = { id, text, color:'yellow'|'pink'|'blue'|'green'|'orange', pinned, ts }
  * 多端合并：两端各自新增清单/便签 → 按 id 并集都保留；同一清单两端各加条目 →
  *   清单级深合并（条目按 id 并集，本地条目优先）；并发删除可能被旧端"复活"（无墓碑，可接受）。
@@ -61,6 +62,7 @@ window.MT.version = '1.0.0';
       id: String(it.id || ''),
       text: String(it.text || '').trim().slice(0, 100),
       done: !!it.done,
+      q: [0, 1, 2, 3].indexOf(it.q) >= 0 ? it.q : 1,
       ts: +it.ts || 0
     };
   }
@@ -209,12 +211,12 @@ window.MT.version = '1.0.0';
   };
 
   /* ---------- 条目 CRUD ---------- */
-  store.itemAdd = function (listId, text) {
+  store.itemAdd = function (listId, text, q) {
     var l = store.list(listId);
     if (!l) return;
     var t = String(text || '').trim().slice(0, 100);
     if (!t) return;
-    l.items.push({ id: newId(), text: t, done: false, ts: Date.now() });
+    l.items.push({ id: newId(), text: t, done: false, q: [0, 1, 2, 3].indexOf(q) >= 0 ? q : 1, ts: Date.now() });
     bump('lists');
   };
   store.itemToggle = function (listId, itemId) {
@@ -240,6 +242,30 @@ window.MT.version = '1.0.0';
     if (!l) return;
     l.items = l.items.filter(function (it) { return it.id !== itemId; });
     bump('lists');
+  };
+  // 移动条目到象限 q（0~3）
+  store.itemSetQuadrant = function (listId, itemId, q) {
+    if ([0, 1, 2, 3].indexOf(q) < 0) return;
+    var l = store.list(listId);
+    if (!l) return;
+    for (var i = 0; i < l.items.length; i++) {
+      if (l.items[i].id === itemId) { l.items[i].q = q; break; }
+    }
+    bump('lists');
+  };
+  // 四象限聚合：全部清单未完成条目按 q 分组，组内按 ts 倒序
+  store.quadrantItems = function () {
+    var out = { 0: [], 1: [], 2: [], 3: [] };
+    store.lists.forEach(function (l) {
+      l.items.forEach(function (it) {
+        if (it.done) return;
+        out[[0, 1, 2, 3].indexOf(it.q) >= 0 ? it.q : 1].push({ item: it, listName: l.name, listId: l.id });
+      });
+    });
+    [0, 1, 2, 3].forEach(function (q) {
+      out[q].sort(function (a, b) { return b.item.ts - a.item.ts; });
+    });
+    return out;
   };
   store.clearDone = function (listId) {
     var l = store.list(listId);

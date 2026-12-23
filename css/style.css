@@ -204,6 +204,63 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
 .pin-mark { position: absolute; top: -7px; right: 8px; font-size: 14px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.15)); }
 .note-card.pinned { border-width: 1.5px; }
 
+/* ===== 四象限（艾森豪威尔 2×2 网格） ===== */
+.quad-tip { font-size: 11px; color: var(--muted); line-height: 1.6; margin-bottom: 10px; }
+.quad-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.quad-cell {
+  display: flex; flex-direction: column;
+  min-height: 150px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  padding: 10px 9px;
+  box-shadow: var(--shadow-sm);
+}
+.quad-cell.q0 { background: #f9edea; border-color: #ecd8d3; } /* 淡红 */
+.quad-cell.q1 { background: #f9f3e3; border-color: #e9dfc4; } /* 淡黄 */
+.quad-cell.q2 { background: #e9f0f7; border-color: #d2dfea; } /* 淡蓝 */
+.quad-cell.q3 { background: #edf3ec; border-color: #dbe5db; } /* 淡绿 */
+.qc-head { display: flex; align-items: center; gap: 6px; padding: 0 2px 6px; }
+.qc-head b { flex: 1; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qc-count { flex: none; font-size: 10px; color: var(--ink-2); background: rgba(255, 255, 255, .6); border-radius: 999px; padding: 1px 7px; }
+.qc-items { display: flex; flex-direction: column; }
+.q-row {
+  display: flex; align-items: flex-start; gap: 7px;
+  padding: 6px 2px;
+  border-top: 1px dashed rgba(37, 51, 43, .1);
+}
+.q-row:first-child { border-top: none; }
+.q-row:active { opacity: .7; }
+.q-row .td-check { width: 18px; height: 18px; margin-top: 2px; font-size: 11px; border-width: 1.5px; }
+.q-main { flex: 1; min-width: 0; }
+.q-list {
+  display: inline-block; max-width: 100%;
+  font-size: 10px; color: var(--ink-2);
+  background: rgba(255, 255, 255, .55);
+  padding: 0 6px; border-radius: 6px;
+  margin-bottom: 2px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.q-text { display: block; font-size: 12.5px; line-height: 1.4; word-break: break-all; color: var(--ink); }
+.qc-empty { text-align: center; font-size: 11px; color: var(--muted); padding: 20px 0; }
+
+/* 象限选择 chips（条目添加/编辑表单内） */
+.quad-chips { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; padding: 2px 0; }
+.qchip { padding: 8px 4px; font-size: 12px; border-radius: 10px; border: 1px solid var(--line); color: var(--ink-2); }
+.qchip.q0 { background: #f9edea; }
+.qchip.q1 { background: #f9f3e3; }
+.qchip.q2 { background: #e9f0f7; }
+.qchip.q3 { background: #edf3ec; }
+.qchip.on { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; color: var(--primary-deep); font-weight: 600; }
+
+/* 四象限条目菜单（弹层内 2×2） */
+.quad-menu { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 2px 0 4px; }
+.qm-btn { padding: 11px 6px; font-size: 12.5px; border-radius: 12px; border: 1px solid var(--line); color: var(--ink); }
+.qm-btn.q0 { background: #f9edea; }
+.qm-btn.q1 { background: #f9f3e3; }
+.qm-btn.q2 { background: #e9f0f7; }
+.qm-btn.q3 { background: #edf3ec; }
+.qm-btn.cur { border-color: var(--primary); box-shadow: 0 0 0 1.5px var(--primary) inset; font-weight: 600; color: var(--primary-deep); }
+
 /* ===== 浮动按钮 ===== */
 .fab-col { position: absolute; right: 14px; bottom: 18px; z-index: 9; }
 .fab {
@@ -387,4 +444,6 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
   .brand-text h1 { font-size: 15px; }
   .stat-box b { font-size: 15px; }
   .notes-grid { columns: 1; }
+  .quad-cell { min-height: 120px; }
+  .q-text { font-size: 12px; }
 }
