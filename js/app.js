@@ -8,9 +8,9 @@
   var VERSION = window.MT.version;
   var S = window.MT.store;
 
-  var state = { tab: 'lists', qLists: '', qNotes: '' }; // tab: lists | notes | quad | me
+  var state = { tab: 'lists', qLists: '', qNotes: '', roleLists: '', roleQuad: '' }; // tab: lists | notes | quad | me；roleXxx：待办角色筛选（'' 全部 / '__none__' 未分配 / 角色ID）
 
-  /* ---------- 四象限定义（0~3，与 store 的 item.q 对应） ---------- */
+  /* ---------- 四象限定义（0~3，与 store 的 item.q 对应；标题可自定义，见 store.quadTitle） ---------- */
   var QUADS = [
     { q: 0, name: '重要且紧急', icon: '🔥' },
     { q: 1, name: '重要不紧急', icon: '⭐' },
@@ -87,6 +87,29 @@
     confirmCb = null;
   }
 
+  /* ---------- 角色筛选条（清单/四象限共用） ---------- */
+  function roleChipsHtml(cur, counts) {
+    var roles = S.rolesActive(false); // 含停用（条目仍可能挂着），筛选时显示
+    function chip(val, label, n) {
+      return '<button type="button" class="role-chip' + (cur === val ? ' on' : '') + '" data-role="' + val + '">' +
+        esc(label) + (n ? '<i>' + n + '</i>' : '') + '</button>';
+    }
+    var html = '<div class="role-chips" data-rolebar="1">' + chip('', '全部', 0);
+    roles.forEach(function (r) {
+      html += chip(r.id, r.name, counts ? S.pendingByRole(r.id) : 0);
+    });
+    html += chip('__none__', '未分配', counts ? S.pendingByRole('__none__') : 0);
+    return html + '</div>';
+  }
+  function bindRoleChips(containerId, stateKey) {
+    $(containerId).addEventListener('click', function (e) {
+      var b = e.target.closest('[data-role]');
+      if (!b) return;
+      state[stateKey] = b.dataset.role;
+      render();
+    });
+  }
+
   /* ---------- 渲染：清单页 ---------- */
   function renderLists() {
     var st = S.stats();
@@ -102,34 +125,43 @@
       return;
     }
     var q = state.qLists.trim().toLowerCase();
+    var rf = state.roleLists;
     var shown = 0;
-    var html = '';
+    var html = roleChipsHtml(rf, true);
     S.lists.forEach(function (l) {
       var total = l.items.length;
       var doneN = l.items.filter(function (it) { return it.done; }).length;
-      // 搜索模式：只显示匹配条目，忽略折叠；无匹配条目的清单整卡隐藏
+      // 搜索/角色筛选：只显示匹配条目，忽略折叠；无匹配条目的清单整卡隐藏
       var items = l.items;
       if (q) {
-        items = l.items.filter(function (it) { return it.text.toLowerCase().indexOf(q) >= 0; });
-        if (!items.length) return;
+        items = items.filter(function (it) { return it.text.toLowerCase().indexOf(q) >= 0; });
       }
+      if (rf === '__none__') {
+        items = items.filter(function (it) { return !it.roleId; });
+      } else if (rf) {
+        items = items.filter(function (it) { return it.roleId === rf; });
+      }
+      if (!items.length) return;
       shown++;
       var undone = items.filter(function (it) { return !it.done; });
       var doneIts = items.filter(function (it) { return it.done; });
       var ordered = undone.concat(doneIts); // 未完成在前（各自保持原顺序）
-      html += '<div class="list-card' + (!q && folded[l.id] ? ' folded' : '') + '" data-lid="' + l.id + '">';
+      html += '<div class="list-card' + (!q && !rf && folded[l.id] ? ' folded' : '') + '" data-lid="' + l.id + '">';
       html += '<div class="lc-head" data-act="head">' +
         '<span class="lc-emoji">' + esc(l.emoji) + '</span>' +
         '<span class="lc-name">' + esc(l.name) + '</span>' +
-        '<span class="lc-count">' + (total ? (q ? items.length + '/' + total : doneN + '/' + total) : '空') + '</span>' +
+        '<span class="lc-count">' + (total ? (q || rf ? items.length + '/' + total : doneN + '/' + total) : '空') + '</span>' +
         '<span class="lc-fold">▼</span>' +
         '<span class="lc-more">⋯</span></div>';
       if (total) {
         html += '<div class="lc-items">';
         ordered.forEach(function (it) {
+          var rn = S.roleNameOf(it.roleId, it.roleName);
           html += '<div class="td-row' + (it.done ? ' done' : '') + '" data-iid="' + it.id + '">' +
             '<span class="td-check" data-act="toggle">' + (it.done ? '✓' : '') + '</span>' +
-            '<span class="td-text">' + hl(it.text, q) + '</span></div>';
+            '<span class="td-text">' + hl(it.text, q) + '</span>' +
+            (rn ? '<span class="td-role" style="background:' + roleColorOf(it.roleId) + '">' + esc(rn) + '</span>' : '') +
+            '</div>';
         });
         html += '</div>';
       }
@@ -137,11 +169,16 @@
       html += '</div>';
     });
     if (!shown) {
-      wrap.innerHTML = '<div class="empty-tip"><div class="empty-art">🔍</div>没有匹配「' + esc(state.qLists.trim()) + '」的条目</div>';
+      wrap.innerHTML = html + '<div class="empty-tip"><div class="empty-art">🔍</div>没有匹配的条目</div>';
       return;
     }
     wrap.innerHTML = html;
     $('dataVer').textContent = S.metaLists.ver || '';
+  }
+  // 角色色（列表小徽章底色）；角色已删回退灰
+  function roleColorOf(roleId) {
+    var r = roleId ? S.role(roleId) : null;
+    return (r && !r.del) ? r.color : '#9aa';
   }
 
   /* ---------- 渲染：便签页 ---------- */
@@ -179,23 +216,51 @@
 
   /* ---------- 渲染：四象限页 ---------- */
   function renderQuad() {
-    var agg = S.quadrantItems();
-    var html = '';
+    var rf = state.roleQuad;
+    var agg = S.quadrantItems(rf);
+    var html = roleChipsHtml(rf, true);
     QUADS.forEach(function (qd) {
       var arr = agg[qd.q];
+      var isDefault = S.quadTitle(qd.q) === qd.name;
       html += '<div class="quad-cell q' + qd.q + '">' +
-        '<div class="qc-head"><b>' + qd.icon + ' ' + qd.name + '</b>' +
+        '<div class="qc-head"><b>' + qd.icon + ' <span class="qc-name" data-q="' + qd.q + '" title="点击改名">' + esc(S.quadTitle(qd.q)) + '</span>' +
+        '<span class="qc-edit" data-q="' + qd.q + '">✎</span></b>' +
         '<span class="qc-count">' + arr.length + '</span></div><div class="qc-items">';
       if (!arr.length) html += '<div class="qc-empty">暂无</div>';
       arr.forEach(function (r) {
+        var rn = S.roleNameOf(r.item.roleId, r.item.roleName);
         html += '<div class="q-row" data-lid="' + r.listId + '" data-iid="' + r.item.id + '">' +
           '<span class="td-check" data-act="qtoggle"></span>' +
           '<span class="q-main"><span class="q-list">' + esc(r.listName) + '</span>' +
-          '<span class="q-text">' + esc(r.item.text) + '</span></span></div>';
+          '<span class="q-text">' + esc(r.item.text) + (rn ? '<i class="q-role" style="color:' + roleColorOf(r.item.roleId) + '"> ' + esc(rn) + '</i>' : '') + '</span></span></div>';
       });
       html += '</div></div>';
     });
     $('quadWrap').innerHTML = html;
+  }
+
+  /* ---------- 四象限标题编辑 ---------- */
+  function sheetEditQuadTitle(q) {
+    var def = QUADS.filter(function (x) { return x.q === q; })[0];
+    openSheet(
+      '<div class="f-title">编辑象限标题</div>' +
+      '<div class="f-sub">默认「' + esc(def.name) + '」，最多 8 字；改完自动同步到其他设备</div>' +
+      '<div class="f-field"><input id="fQName" class="f-input" maxlength="8" value="' + esc(S.quadTitle(q)) + '"></div>' +
+      '<div class="f-acts2"><button id="fQReset" class="btn">恢复默认</button>' +
+      '<button id="fQDel" class="btn danger" style="display:none">删除</button></div>' +
+      '<button id="fSave" class="btn primary block f-submit">保存</button>'
+    );
+    $('fQName').focus();
+    $('fQReset').addEventListener('click', function () {
+      S.quadTitleSet(q, '');
+      closeSheet();
+      toast('已恢复默认标题');
+    });
+    $('fSave').addEventListener('click', function () {
+      S.quadTitleSet(q, $('fQName').value.trim());
+      closeSheet();
+      toast('已保存标题');
+    });
   }
 
   /* ---------- 渲染：我的页 ---------- */
@@ -243,7 +308,17 @@
   function quadChips(sel) {
     var html = '<div class="quad-chips">';
     QUADS.forEach(function (qd) {
-      html += '<button type="button" data-q="' + qd.q + '" class="qchip q' + qd.q + (qd.q === sel ? ' on' : '') + '">' + qd.name + '</button>';
+      html += '<button type="button" data-q="' + qd.q + '" class="qchip q' + qd.q + (qd.q === sel ? ' on' : '') + '">' + esc(S.quadTitle(qd.q)) + '</button>';
+    });
+    return html + '</div>';
+  }
+  // 角色选择 chips（未分配 + 全部有效角色，含停用）
+  function rolePickHtml(sel) {
+    var html = '<div class="quad-chips role-pick">';
+    html += '<button type="button" data-rid="" class="qchip' + (!sel ? ' on' : '') + '">未分配</button>';
+    S.rolesActive(true).forEach(function (r) {
+      html += '<button type="button" data-rid="' + r.id + '" class="qchip' + (r.id === sel ? ' on' : '') + '">' +
+        '<i class="rp-dot" style="background:' + r.color + '"></i>' + esc(r.name) + '</button>';
     });
     return html + '</div>';
   }
@@ -327,20 +402,28 @@
       '<div class="f-sub">添加到「' + esc(S.list(lid).name) + '」</div>' +
       '<div class="f-field"><input id="fText" class="f-input" maxlength="100" placeholder="要做什么？"></div>' +
       '<div class="f-field"><label>象限</label>' + quadChips(1) + '</div>' +
+      '<div class="f-field"><label>角色</label>' + rolePickHtml('') + '</div>' +
       '<button id="fSave" class="btn primary block f-submit">添加</button>'
     );
-    var picked = 1;
+    var picked = 1, pickedRole = '';
     $('sheetBody').addEventListener('click', function (e) {
       var b = e.target.closest('[data-q]');
-      if (!b) return;
-      picked = +b.dataset.q;
-      $('sheetBody').querySelectorAll('[data-q]').forEach(function (x) { x.classList.toggle('on', x === b); });
+      if (b) {
+        picked = +b.dataset.q;
+        $('sheetBody').querySelectorAll('[data-q]').forEach(function (x) { x.classList.toggle('on', x === b); });
+        return;
+      }
+      var rb = e.target.closest('[data-rid]');
+      if (rb) {
+        pickedRole = rb.dataset.rid;
+        $('sheetBody').querySelectorAll('[data-rid]').forEach(function (x) { x.classList.toggle('on', x === rb); });
+      }
     });
     $('fText').focus();
     function save() {
       var t = $('fText').value.trim();
       if (!t) { toast('请输入内容'); return; }
-      S.itemAdd(lid, t, picked);
+      S.itemAdd(lid, t, picked, pickedRole);
       $('fText').value = '';
       $('fText').focus();
       toast('已添加');
@@ -359,22 +442,31 @@
       '<div class="f-title">编辑条目</div>' +
       '<div class="f-field"><input id="fText" class="f-input" maxlength="100" value="' + esc(it.text) + '"></div>' +
       '<div class="f-field"><label>象限</label>' + quadChips(curQ) + '</div>' +
+      '<div class="f-field"><label>角色</label>' + rolePickHtml(it.roleId) + '</div>' +
       '<div class="f-acts2"><button id="fToggle" class="btn">' + (it.done ? '标为未完成' : '标为已完成') + '</button>' +
       '<button id="fDel" class="btn danger">删除</button></div>' +
       '<button id="fSave" class="btn primary block f-submit">保存</button>'
     );
-    var picked = curQ;
+    var picked = curQ, pickedRole = it.roleId || '';
     $('sheetBody').addEventListener('click', function (e) {
       var b = e.target.closest('[data-q]');
-      if (!b) return;
-      picked = +b.dataset.q;
-      $('sheetBody').querySelectorAll('[data-q]').forEach(function (x) { x.classList.toggle('on', x === b); });
+      if (b) {
+        picked = +b.dataset.q;
+        $('sheetBody').querySelectorAll('[data-q]').forEach(function (x) { x.classList.toggle('on', x === b); });
+        return;
+      }
+      var rb = e.target.closest('[data-rid]');
+      if (rb) {
+        pickedRole = rb.dataset.rid;
+        $('sheetBody').querySelectorAll('[data-rid]').forEach(function (x) { x.classList.toggle('on', x === rb); });
+      }
     });
     $('fSave').addEventListener('click', function () {
       var t = $('fText').value.trim();
       if (!t) { toast('请输入内容'); return; }
       S.itemUpdate(lid, iid, t);
       if (picked !== curQ) S.itemSetQuadrant(lid, iid, picked);
+      if (pickedRole !== (it.roleId || '')) S.itemSetRole(lid, iid, pickedRole);
       closeSheet();
       toast('已保存');
     });
@@ -400,7 +492,7 @@
       '<div class="f-sub">' + esc(it.text) + '</div><div class="quad-menu">';
     QUADS.forEach(function (qd) {
       html += '<button type="button" data-q="' + qd.q + '" class="qm-btn q' + qd.q + (qd.q === curQ ? ' cur' : '') + '">' +
-        qd.icon + ' ' + qd.name + (qd.q === curQ ? ' · 当前' : '') + '</button>';
+        qd.icon + ' ' + esc(S.quadTitle(qd.q)) + (qd.q === curQ ? ' · 当前' : '') + '</button>';
     });
     html += '</div><button id="fDel" class="btn danger block f-submit">删除条目</button>';
     openSheet(html);
@@ -409,7 +501,7 @@
       if (!b) return;
       S.itemSetQuadrant(lid, iid, +b.dataset.q);
       closeSheet();
-      toast('已移至' + QUADS[+b.dataset.q].name);
+      toast('已移至' + S.quadTitle(+b.dataset.q));
     });
     $('fDel').addEventListener('click', function () {
       S.itemRemove(lid, iid);
@@ -483,6 +575,87 @@
     });
   }
 
+  /* ---------- 角色管理 ---------- */
+  function sheetRoles() {
+    var roles = S.rolesActive(true);
+    var html = '<div class="f-title">待办角色</div>' +
+      '<div class="f-sub">给家庭成员分配待办：爸爸/妈妈/孩子…可排序、停用；删除后旧条目保留原角色名称</div>' +
+      '<div class="role-list">';
+    if (!roles.length) html += '<div class="role-empty">还没有角色，点下方「新增角色」</div>';
+    roles.forEach(function (r, i) {
+      var n = S.itemCountByRole(r.id);
+      html += '<div class="role-row" data-rid="' + r.id + '">' +
+        '<i class="rp-dot" style="background:' + r.color + '"></i>' +
+        '<span class="rr-main"><b>' + esc(r.name) + '</b>' +
+        '<i>' + n + ' 条待办' + (r.on ? '' : ' · 已停用') + '</i></span>' +
+        '<span class="rr-acts">' +
+        '<button type="button" data-act="up"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+        '<button type="button" data-act="down"' + (i === roles.length - 1 ? ' disabled' : '') + '>↓</button>' +
+        '<button type="button" data-act="on">' + (r.on ? '停用' : '启用') + '</button>' +
+        '<button type="button" data-act="edit">改</button>' +
+        '<button type="button" data-act="del" class="danger">删</button>' +
+        '</span></div>';
+    });
+    html += '</div><button id="fAddRole" class="btn primary block f-submit">＋ 新增角色</button>';
+    openSheet(html);
+    $('sheetBody').addEventListener('click', function (e) {
+      if (e.target.closest('#fAddRole')) { sheetRoleEdit(null); return; }
+      var b = e.target.closest('[data-act]');
+      if (!b) return;
+      var row = b.closest('.role-row');
+      if (!row) return;
+      var rid = row.dataset.rid;
+      var r = S.role(rid);
+      if (!r || r.del) return;
+      var act = b.dataset.act;
+      if (act === 'up') { S.roleMove(rid, -1); sheetRoles(); }
+      else if (act === 'down') { S.roleMove(rid, 1); sheetRoles(); }
+      else if (act === 'on') { S.roleUpdate(rid, { on: !r.on }); sheetRoles(); }
+      else if (act === 'edit') sheetRoleEdit(rid);
+      else if (act === 'del') {
+        var n = S.itemCountByRole(rid);
+        confirmDo('删除角色「' + r.name + '」',
+          n ? '该角色下有 ' + n + ' 条待办，删除后这些条目保留原角色名称显示、不再随角色变化，并同步到其他设备。确定删除？'
+            : '删除后同步到其他设备，确定？', true, function () {
+              S.roleRemove(rid);
+              sheetRoles();
+            });
+      }
+    });
+  }
+
+  function sheetRoleEdit(rid) {
+    var r = rid ? S.role(rid) : null;
+    var sel = r ? r.color : S.ROLE_COLORS[0];
+    var chips = '<div class="color-chips">';
+    S.ROLE_COLORS.forEach(function (c) {
+      chips += '<button type="button" data-rcolor="' + c + '" class="swatch' + (c === sel ? ' on' : '') + '" style="background:' + c + '"></button>';
+    });
+    chips += '</div>';
+    openSheet(
+      '<div class="f-title">' + (r ? '编辑角色' : '新增角色') + '</div>' +
+      '<div class="f-field"><label>名称</label><input id="fRName" class="f-input" maxlength="10" placeholder="如：爸爸 / 妈妈 / 孩子" value="' + (r ? esc(r.name) : '') + '"></div>' +
+      '<div class="f-field"><label>颜色</label>' + chips + '</div>' +
+      '<button id="fSave" class="btn primary block f-submit">保存</button>'
+    );
+    var picked = sel;
+    $('sheetBody').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-rcolor]');
+      if (!b) return;
+      picked = b.dataset.rcolor;
+      $('sheetBody').querySelectorAll('[data-rcolor]').forEach(function (x) { x.classList.toggle('on', x === b); });
+    });
+    $('fRName').focus();
+    $('fSave').addEventListener('click', function () {
+      var name = $('fRName').value.trim();
+      if (!name) { toast('请输入角色名称'); return; }
+      if (r) S.roleUpdate(rid, { name: name, color: picked });
+      else S.roleAdd(name, picked);
+      sheetRoles();
+      toast('已保存');
+    });
+  }
+
   /* ---------- 备份 ---------- */
   function exportBackup() {
     var name = 'memo-todo_' + S.todayStr().replace(/-/g, '') + '_v' + VERSION + '.json';
@@ -512,7 +685,8 @@
       reader.onload = function () {
         var obj = null;
         try { obj = JSON.parse(reader.result); } catch (e) { /* 忽略 */ }
-        if (!obj || (!Array.isArray(obj.lists) && !Array.isArray(obj.notes))) {
+        if (!obj || (!Array.isArray(obj.lists) && !Array.isArray(obj.notes) &&
+          !Array.isArray(obj.roles) && !(obj.quadTitles && typeof obj.quadTitles === 'object'))) {
           toast('备份文件格式不对');
           return;
         }
@@ -590,14 +764,20 @@
     bindSearch('qLists', 'qListsClear', 'qLists');
     bindSearch('qNotes', 'qNotesClear', 'qNotes');
 
+    // 角色筛选条（清单 / 四象限）
+    bindRoleChips('listsWrap', 'roleLists');
+    bindRoleChips('quadWrap', 'roleQuad');
+
     // 便签页：点卡片编辑
     $('notesWrap').addEventListener('click', function (e) {
       var card = e.target.closest('.note-card');
       if (card) sheetEditNote(card.dataset.nid);
     });
 
-    // 四象限页：点圆圈完成，点条目弹菜单
+    // 四象限页：点标题改名；点圆圈完成，点条目弹菜单
     $('quadWrap').addEventListener('click', function (e) {
+      var t = e.target.closest('.qc-name,.qc-edit');
+      if (t) { sheetEditQuadTitle(+t.dataset.q); return; }
       var row = e.target.closest('.q-row');
       if (!row) return;
       if (e.target.closest('[data-act="qtoggle"]')) S.itemToggle(row.dataset.lid, row.dataset.iid);
@@ -608,6 +788,7 @@
     $('opHome').addEventListener('click', function () {
       if (window.XJ) location.href = '../../index.html';
     });
+    $('opRoles').addEventListener('click', sheetRoles);
     $('opExport').addEventListener('click', exportBackup);
     $('opImport').addEventListener('click', function () { $('importInput').click(); });
     $('opClear').addEventListener('click', function () {

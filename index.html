@@ -50,7 +50,7 @@
   </section>
   <section class="view" id="view-quad">
     <div class="scroll-area">
-      <div class="quad-tip">各清单未完成条目按四象限聚合 · 点圆圈完成，点条目移动象限</div>
+      <div class="quad-tip">各清单未完成条目按四象限聚合 · 点圆圈完成，点条目移动象限，点标题可改名</div>
       <div class="quad-grid" id="quadWrap"></div>
     </div>
   </section>
@@ -65,8 +65,16 @@
             <span class="mi-sub" style="display:block">数据中心：<span id="meServer">—</span>（在主页⚙设置）</span>
           </span>
         </div>
-        <div class="me-about">分区：<b>todo.lists</b>（清单+条目）/ <b>todo.notes</b>（便签）。<br>
-        多端各加清单/便签会自动合并保留；同一清单两端各加条目也会合并（同 id 条目本地优先）。</div>
+        <div class="me-about">分区：<b>todo.lists</b>（清单+条目）/ <b>todo.notes</b>（便签）/ <b>todo.meta</b>（象限标题）/ <b>todo.roles</b>（角色）。<br>
+        多端各加清单/便签/角色会自动合并保留；同一清单两端各加条目也会合并（同 id 条目本地优先）。</div>
+      </div>
+      <div class="me-card">
+        <div class="mc-head">待办角色</div>
+        <div class="me-item" id="opRoles">
+          <span class="mi-icon">👥</span>
+          <span class="mi-main">管理角色<span class="mi-sub" style="display:block">新增/编辑/删除/排序/停用，分配给家庭成员</span></span>
+          <span class="mi-arrow">›</span>
+        </div>
       </div>
       <div class="me-card">
         <div class="mc-head">备份</div>
@@ -143,9 +151,9 @@
 <div class="data-ver" id="dataVer"></div>
 
 <!-- 宿主环境（小家庭加载时存在；独立运行时 404 忽略） -->
-<script src="../../js/host.js?v=1.5.0"></script>
+<script src="../../js/host.js?v=1.9.0"></script>
 <script src="../../js/sync.js?v=1.5.0"></script>
-<script src="js/store.js?v=20261224a"></script>
-<script src="js/app.js?v=20261224a"></script>
+<script src="js/store.js?v=20261227a"></script>
+<script src="js/app.js?v=20261227a"></script>
 </body>
 </html>
