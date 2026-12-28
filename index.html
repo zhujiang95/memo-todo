@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>备忘待办</title>
-<link rel="stylesheet" href="css/style.css?v=20261224a">
+<link rel="stylesheet" href="css/style.css?v=20261227b">
 <!-- 暗夜模式：主题初始化与暗色样式（宿主提供，独立运行 404 忽略） -->
 <script src="../../js/theme.js"></script>
 <link rel="stylesheet" href="../../css/theme-dark.css?v=1.0.1">
@@ -50,7 +50,14 @@
   </section>
   <section class="view" id="view-quad">
     <div class="scroll-area">
-      <div class="quad-tip">各清单未完成条目按四象限聚合 · 点圆圈完成，点条目移动象限，点标题可改名</div>
+      <div class="quad-head">
+        <div class="quad-seg" id="quadSeg">
+          <button type="button" data-qv="todo" class="on">待办</button>
+          <button type="button" data-qv="done">已完成</button>
+        </div>
+        <div class="quad-tip">点圆圈完成/取消 · 点条目移象限 · 点标题改名</div>
+      </div>
+      <div id="quadRoleBar"></div>
       <div class="quad-grid" id="quadWrap"></div>
     </div>
   </section>
@@ -151,9 +158,12 @@
 <div class="data-ver" id="dataVer"></div>
 
 <!-- 宿主环境（小家庭加载时存在；独立运行时 404 忽略） -->
-<script src="../../js/host.js?v=1.9.0"></script>
+<script src="../../js/host.js?v=2.0.0"></script>
 <script src="../../js/sync.js?v=1.5.0"></script>
-<script src="js/store.js?v=20261227a"></script>
-<script src="js/app.js?v=20261227a"></script>
+<!-- 桌面小组件数据聚合（宿主提供，独立运行 404 忽略） -->
+<script src="../../js/widget-data.js?v=1.0.0"></script>
+<script src="js/store.js?v=20261227d"></script>
+<script src="js/app.js?v=20261227d"></script>
+<script src="js/widget-bridge.js?v=20261227"></script>
 </body>
 </html>

@@ -16,6 +16,16 @@
   --radius: 16px;
   --shadow: 0 6px 24px rgba(38, 68, 54, .10);
   --shadow-sm: 0 2px 10px rgba(38, 68, 54, .08);
+  /* 四象限配色（浅色淡彩纸底；暗夜值见文件末尾 html[data-theme="dark"] 段） */
+  --quad0-bg: #f9edea; --quad0-line: #ecd8d3; /* 淡红 = 重要且紧急 */
+  --quad1-bg: #f9f3e3; --quad1-line: #e9dfc4; /* 淡黄 = 重要不紧急 */
+  --quad2-bg: #e9f0f7; --quad2-line: #d2dfea; /* 淡蓝 = 紧急不重要 */
+  --quad3-bg: #edf3ec; --quad3-line: #dbe5db; /* 淡绿 = 不紧急不重要 */
+  --quad-chip: rgba(255, 255, 255, .6);    /* 象限计数/清单名小胶囊底 */
+  --quad-row-line: rgba(37, 51, 43, .10);  /* 象限条目虚线分隔 */
+  --check-line: #b9ccb9;                   /* 勾选圈边框 */
+  --due-overdue: #c0392b;                  /* 截止日已过期 */
+  --due-today: #e67e22;                    /* 截止日当天 */
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
@@ -159,7 +169,7 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
 .td-check {
   width: 22px; height: 22px; flex: none;
   display: grid; place-items: center;
-  border: 2px solid #b9ccb9;
+  border: 2px solid var(--check-line);
   border-radius: 50%;
   color: #fff;
   font-size: 13px;
@@ -205,7 +215,8 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
 .note-card.pinned { border-width: 1.5px; }
 
 /* ===== 四象限（艾森豪威尔 2×2 网格） ===== */
-.quad-tip { font-size: 11px; color: var(--muted); line-height: 1.6; margin-bottom: 10px; }
+.quad-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.quad-tip { font-size: 11px; color: var(--muted); line-height: 1.6; text-align: right; min-width: 0; }
 .quad-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .quad-cell {
   display: flex; flex-direction: column;
@@ -215,50 +226,87 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
   padding: 10px 9px;
   box-shadow: var(--shadow-sm);
 }
-.quad-cell.q0 { background: #f9edea; border-color: #ecd8d3; } /* 淡红 */
-.quad-cell.q1 { background: #f9f3e3; border-color: #e9dfc4; } /* 淡黄 */
-.quad-cell.q2 { background: #e9f0f7; border-color: #d2dfea; } /* 淡蓝 */
-.quad-cell.q3 { background: #edf3ec; border-color: #dbe5db; } /* 淡绿 */
+.quad-cell.q0 { background: var(--quad0-bg); border-color: var(--quad0-line); }
+.quad-cell.q1 { background: var(--quad1-bg); border-color: var(--quad1-line); }
+.quad-cell.q2 { background: var(--quad2-bg); border-color: var(--quad2-line); }
+.quad-cell.q3 { background: var(--quad3-bg); border-color: var(--quad3-line); }
 .qc-head { display: flex; align-items: center; gap: 6px; padding: 0 2px 6px; }
 .qc-head b { flex: 1; min-width: 0; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qc-count { flex: none; font-size: 10px; color: var(--ink-2); background: rgba(255, 255, 255, .6); border-radius: 999px; padding: 1px 7px; }
+.qc-count { flex: none; font-size: 10px; color: var(--ink-2); background: var(--quad-chip); border-radius: 999px; padding: 1px 7px; }
 .qc-items { display: flex; flex-direction: column; }
 .q-row {
   display: flex; align-items: flex-start; gap: 7px;
   padding: 6px 2px;
-  border-top: 1px dashed rgba(37, 51, 43, .1);
+  border-top: 1px dashed var(--quad-row-line);
 }
-.q-row:first-child { border-top: none; }
+.q-row:first-child, .q-group .q-row:first-child { border-top: none; }
 .q-row:active { opacity: .7; }
 .q-row .td-check { width: 18px; height: 18px; margin-top: 2px; font-size: 11px; border-width: 1.5px; }
 .q-main { flex: 1; min-width: 0; }
 .q-list {
   display: inline-block; max-width: 100%;
   font-size: 10px; color: var(--ink-2);
-  background: rgba(255, 255, 255, .55);
+  background: var(--quad-chip);
   padding: 0 6px; border-radius: 6px;
   margin-bottom: 2px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .q-text { display: block; font-size: 12.5px; line-height: 1.4; word-break: break-all; color: var(--ink); }
+.q-text.did { color: var(--muted); text-decoration: line-through; }
 .qc-empty { text-align: center; font-size: 11px; color: var(--muted); padding: 20px 0; }
+/* 「全部」视图：象限内按角色分区小标题 */
+.q-group { padding-top: 4px; }
+.q-group + .q-group { margin-top: 6px; border-top: 1px dashed var(--quad-row-line); }
+.qg-head {
+  display: flex; align-items: center; gap: 5px;
+  padding: 2px 2px 4px;
+  font-size: 11px; font-weight: 600; color: var(--ink-2);
+  min-width: 0;
+}
+.qg-head .rp-dot { width: 8px; height: 8px; }
+.qg-head .qg-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qg-head .n { font-style: normal; font-weight: 400; color: var(--muted); flex: none; }
+.qg-head .qg-off {
+  flex: none; font-size: 9.5px; font-weight: 400;
+  color: var(--muted);
+  border: 1px solid var(--quad-row-line);
+  border-radius: 999px;
+  padding: 0 5px;
+}
+/* 四象限视图切换（待办/已完成） */
+.quad-seg {
+  flex: none;
+  display: inline-flex; gap: 2px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px;
+  box-shadow: var(--shadow-sm);
+}
+.quad-seg button { padding: 6px 13px; font-size: 12px; border-radius: 999px; color: var(--ink-2); }
+.quad-seg button.on { background: var(--primary); color: #eef6ef; font-weight: 600; }
+
+/* 截止日徽标（清单/四象限共用；暗夜变量提亮） */
+.due-badge { flex: none; font-size: 11px; white-space: nowrap; color: var(--ink-2); }
+.due-badge.overdue { color: var(--due-overdue); font-weight: 600; }
+.due-badge.today { color: var(--due-today); font-weight: 600; }
 
 /* 象限选择 chips（条目添加/编辑表单内） */
 .quad-chips { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; padding: 2px 0; }
 .qchip { padding: 8px 4px; font-size: 12px; border-radius: 10px; border: 1px solid var(--line); color: var(--ink-2); }
-.qchip.q0 { background: #f9edea; }
-.qchip.q1 { background: #f9f3e3; }
-.qchip.q2 { background: #e9f0f7; }
-.qchip.q3 { background: #edf3ec; }
+.qchip.q0 { background: var(--quad0-bg); }
+.qchip.q1 { background: var(--quad1-bg); }
+.qchip.q2 { background: var(--quad2-bg); }
+.qchip.q3 { background: var(--quad3-bg); }
 .qchip.on { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; color: var(--primary-deep); font-weight: 600; }
 
 /* 四象限条目菜单（弹层内 2×2） */
 .quad-menu { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 2px 0 4px; }
 .qm-btn { padding: 11px 6px; font-size: 12.5px; border-radius: 12px; border: 1px solid var(--line); color: var(--ink); }
-.qm-btn.q0 { background: #f9edea; }
-.qm-btn.q1 { background: #f9f3e3; }
-.qm-btn.q2 { background: #e9f0f7; }
-.qm-btn.q3 { background: #edf3ec; }
+.qm-btn.q0 { background: var(--quad0-bg); }
+.qm-btn.q1 { background: var(--quad1-bg); }
+.qm-btn.q2 { background: var(--quad2-bg); }
+.qm-btn.q3 { background: var(--quad3-bg); }
 .qm-btn.cur { border-color: var(--primary); box-shadow: 0 0 0 1.5px var(--primary) inset; font-weight: 600; color: var(--primary-deep); }
 
 /* ===== 浮动按钮 ===== */
@@ -446,6 +494,7 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
   .notes-grid { columns: 1; }
   .quad-cell { min-height: 120px; }
   .q-text { font-size: 12px; }
+  .quad-seg button { padding: 5px 10px; }
 }
 
 /* ===== 角色（待办角色筛选/徽章/管理） ===== */
@@ -464,6 +513,7 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
 .role-chip i { font-style: normal; font-size: 10.5px; color: var(--muted); }
 .role-chip.on { background: var(--primary-soft); border-color: var(--primary); color: var(--primary-deep); font-weight: 600; }
 .role-chip.on i { color: var(--primary-deep); }
+.role-chip.off { opacity: .55; border-style: dashed; } /* 已停用角色：半透明虚线以示区分，条目显示原名称 */
 
 .td-role {
   flex: none;
@@ -474,7 +524,6 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
   padding: 2px 7px;
   border-radius: 999px;
 }
-.q-role { font-style: normal; font-size: 11px; opacity: .85; }
 
 /* 四象限标题编辑入口 */
 .qc-name { cursor: pointer; }
@@ -483,6 +532,12 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
   padding: 0 4px; cursor: pointer; flex: none;
 }
 .qc-edit:active { color: var(--primary); }
+
+/* 删除角色处理选项（保留原名/迁移/转未分配） */
+.del-opts { display: flex; flex-direction: column; gap: 8px; margin: 2px 0 12px; }
+.del-opts .btn { flex-direction: column; gap: 2px; padding: 10px 12px; font-weight: 600; }
+.del-opts .btn .do-sub { font-size: 11px; color: var(--muted); font-weight: 400; }
+.del-opts .btn:disabled { opacity: .45; }
 
 /* 角色选择 chips（添加/编辑条目弹层） */
 .role-pick .qchip { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
@@ -508,3 +563,44 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
 }
 .rr-acts button:disabled { opacity: .35; }
 .rr-acts button.danger { color: var(--danger); }
+
+/* ===== 暗夜模式 =====
+ * 公共变量（--bg/--surface/--ink/--line/--primary…）由宿主 ../../css/theme-dark.css
+ * 统一覆盖；此处补齐本模块四象限专属变量的暗夜值：四区改半透明淡彩，与深色页面背景
+ * 拉开层次，虚线/胶囊/勾选圈提亮保证对比度。独立运行（无 theme.js）时 html 无
+ * data-theme，以下规则不生效，浅色不受影响。 */
+html[data-theme="dark"] {
+  --quad0-bg: rgba(224, 96, 74, .13);  --quad0-line: rgba(224, 96, 74, .34);
+  --quad1-bg: rgba(224, 163, 74, .11); --quad1-line: rgba(224, 163, 74, .30);
+  --quad2-bg: rgba(122, 162, 232, .13); --quad2-line: rgba(122, 162, 232, .34);
+  --quad3-bg: rgba(63, 174, 120, .11); --quad3-line: rgba(63, 174, 120, .30);
+  --quad-chip: rgba(255, 255, 255, .08);
+  --quad-row-line: rgba(255, 255, 255, .14);
+  --check-line: #79857c;
+  --due-overdue: #ff8d7d;
+  --due-today: #ffb35c;
+}
+/* 暗夜下顶栏改深绿墨色，避免亮绿渐变刺眼（浅色渐变保持原样） */
+html[data-theme="dark"] .topbar {
+  background: linear-gradient(135deg, #24352b 0%, #1a2a20 100%);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .4);
+}
+html[data-theme="dark"] .brand-seal {
+  background: #2c3f33;
+  color: #9fd3b4;
+  box-shadow: inset 0 0 0 1.5px #9fd3b4;
+}
+html[data-theme="dark"] .icon-btn { background: rgba(255, 255, 255, .10); }
+html[data-theme="dark"] .icon-btn:active { background: rgba(255, 255, 255, .22); }
+/* FAB 与主按钮随 --primary 暗色变量自动适配；高亮搜索标记降饱和 */
+html[data-theme="dark"] mark { background: rgba(232, 178, 61, .38); }
+/* 勾选完成态底色沿用 --primary（暗色暖橙红），白勾对比足够 */
+/* 便签便利贴暗夜改低饱和深底（note-* 在深色页面过亮刺眼） */
+html[data-theme="dark"] .note-yellow { background: rgba(232, 178, 61, .16); border-color: rgba(232, 178, 61, .32); }
+html[data-theme="dark"] .note-pink { background: rgba(224, 106, 106, .14); border-color: rgba(224, 106, 106, .30); }
+html[data-theme="dark"] .note-blue { background: rgba(122, 162, 232, .14); border-color: rgba(122, 162, 232, .30); }
+html[data-theme="dark"] .note-green { background: rgba(63, 174, 120, .13); border-color: rgba(63, 174, 120, .30); }
+html[data-theme="dark"] .note-orange { background: rgba(224, 154, 98, .14); border-color: rgba(224, 154, 98, .30); }
+html[data-theme="dark"] .note-text { color: #ded8cc; }
+html[data-theme="dark"] .note-date { color: rgba(222, 216, 204, .6); }
+html[data-theme="dark"] .note-card { border-color: rgba(255, 255, 255, .12); }

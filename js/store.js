@@ -4,9 +4,10 @@
  *   todo.meta（四象限标题）/ todo.roles（待办角色）。
  * 独立运行（直接打开模块页）为纯 localStorage，无服务器配置。
  * 数据模型：
- *   list = { id, name, emoji, items: [{ id, text, done, q, roleId, roleName, ts }], createdAt }
+ *   list = { id, name, emoji, items: [{ id, text, done, q, roleId, roleName, due, ts }], createdAt }
  *   item.q = 象限：0=重要且紧急 1=重要不紧急 2=紧急不重要 3=不紧急不重要（缺省/非法视为 1）
  *   item.roleId/roleName：角色 ID + 快照名称（角色删除/改名后旧条目仍显示快照名）
+ *   item.due = 截止日 'YYYY-MM-DD'（'' = 未设置；清单/四象限行尾以 📅 徽标展示，过期红/当天橙）
  *   note = { id, text, color:'yellow'|'pink'|'blue'|'green'|'orange', pinned, ts }
  *   quadTitles = { q0:{name,up}, q1:{name,up}, q2:{name,up}, q3:{name,up} }（up=更新时间戳，空 name=默认标题）
  *   role = { id, name, color, on, sort, createdAt, updatedAt, del, delTs }（逻辑删除：del=1 保留同步墓碑）
@@ -64,6 +65,7 @@ window.MT.version = '1.2.0';
     return 't' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
   }
   function pad2(x) { x = String(x); return x.length < 2 ? '0' + x : x; }
+  function isDate(s) { return /^\d{4}-\d{2}-\d{2}$/.test(s); } // 截止日格式校验（YYYY-MM-DD）
   function todayStr() {
     var n = new Date();
     return n.getFullYear() + '-' + pad2(n.getMonth() + 1) + '-' + pad2(n.getDate());
@@ -79,6 +81,7 @@ window.MT.version = '1.2.0';
       q: [0, 1, 2, 3].indexOf(it.q) >= 0 ? it.q : 1,
       roleId: String(it.roleId || ''),
       roleName: String(it.roleName || '').slice(0, 10),
+      due: isDate(it.due) ? it.due : '',
       ts: +it.ts || 0
     };
   }
@@ -268,7 +271,35 @@ window.MT.version = '1.2.0';
       store.metaRoles = { ver: genVer(), ts: Date.now(), dirty: store.roles.length > 0 };
       saveJSON(KEY_META_ROLES, store.metaRoles);
     }
+    hydrateRoles();
   };
+
+  // 老数据兼容：本端没有任何「启用中」角色时，从条目上的 roleId+roleName 快照推导初始角色
+  // （跳过已存在（含停用/墓碑）与已推导的 id，防止把已删角色复活）；条目数据不变，仅补出可筛选、可管理的角色
+  function hydrateRoles() {
+    var hasOn = false;
+    store.roles.forEach(function (r) { if (!r.del && r.on) hasOn = true; });
+    if (hasOn) return false;
+    var known = {};
+    store.roles.forEach(function (r) { known[r.id] = 1; });
+    var found = [], keys = {};
+    store.lists.forEach(function (l) {
+      l.items.forEach(function (it) {
+        if (!it.roleId || keys[it.roleId] || known[it.roleId]) return;
+        keys[it.roleId] = 1;
+        found.push({ id: it.roleId, name: String(it.roleName || '').trim().slice(0, 10) || '角色' });
+      });
+    });
+    if (!found.length) return false;
+    found.forEach(function (o, i) {
+      store.roles.push(normRole({
+        id: o.id, name: o.name, color: ROLE_COLORS[i % ROLE_COLORS.length],
+        on: 1, sort: i + 1, createdAt: Date.now(), updatedAt: Date.now()
+      }));
+    });
+    bump('roles');
+    return true;
+  }
 
   // 数据版本刷新 + 标脏（所有写操作都经此持久化并触发防抖推送）
   function bump(which) {
@@ -366,7 +397,8 @@ window.MT.version = '1.2.0';
     if (r && !r.del) return { roleId: r.id, roleName: r.name };
     return { roleId: '', roleName: '' };
   }
-  store.itemAdd = function (listId, text, q, roleId) {
+  // due：可选截止日 'YYYY-MM-DD'（不传/非法 = 未设置）
+  store.itemAdd = function (listId, text, q, roleId, due) {
     var l = store.list(listId);
     if (!l) return;
     var t = String(text || '').trim().slice(0, 100);
@@ -376,6 +408,7 @@ window.MT.version = '1.2.0';
       id: newId(), text: t, done: false,
       q: [0, 1, 2, 3].indexOf(q) >= 0 ? q : 1,
       roleId: role.roleId, roleName: role.roleName,
+      due: isDate(due) ? due : '',
       ts: Date.now()
     });
     bump('lists');
@@ -424,13 +457,24 @@ window.MT.version = '1.2.0';
     }
     bump('lists');
   };
-  // 四象限聚合：全部清单未完成条目按 q 分组，组内按 ts 倒序
+  // 设置/清除条目截止日（due 空/非法 = 清除）
+  store.itemSetDue = function (listId, itemId, due) {
+    var l = store.list(listId);
+    if (!l) return;
+    var d = isDate(due) ? due : '';
+    for (var i = 0; i < l.items.length; i++) {
+      if (l.items[i].id === itemId) { l.items[i].due = d; break; }
+    }
+    bump('lists');
+  };
+  // 四象限聚合：全部清单条目按 q 分组，组内按 ts 倒序
   // roleFilter：'' 全部 / '__none__' 未分配 / 角色ID
-  store.quadrantItems = function (roleFilter) {
+  // doneOnly：true = 只聚合已完成条目（四象限「已完成」视图）；缺省 = 未完成
+  store.quadrantItems = function (roleFilter, doneOnly) {
     var out = { 0: [], 1: [], 2: [], 3: [] };
     store.lists.forEach(function (l) {
       l.items.forEach(function (it) {
-        if (it.done) return;
+        if (!!it.done !== !!doneOnly) return;
         if (roleFilter === '__none__' && it.roleId) return;
         if (roleFilter && roleFilter !== '__none__' && it.roleId !== roleFilter) return;
         out[[0, 1, 2, 3].indexOf(it.q) >= 0 ? it.q : 1].push({ item: it, listName: l.name, listId: l.id });
@@ -438,6 +482,41 @@ window.MT.version = '1.2.0';
     });
     [0, 1, 2, 3].forEach(function (q) {
       out[q].sort(function (a, b) { return b.item.ts - a.item.ts; });
+    });
+    return out;
+  };
+  // 四象限按角色分区（「全部」视图用）：每象限返回 [{key,title,color,on,items}]，
+  // 组顺序 = 有效角色（含停用，按 sort）→ 未分配 → 已删角色快照组（标题取最新快照名）；
+  // 组间条目按 roleId 互斥，并集恰为 quadrantItems(roleFilter, doneOnly)[q]
+  store.quadrantGroups = function (roleFilter, doneOnly) {
+    var agg = store.quadrantItems(roleFilter, doneOnly);
+    var out = {};
+    [0, 1, 2, 3].forEach(function (q) {
+      var arr = agg[q];
+      var groups = [];
+      store.rolesActive(true).forEach(function (r) {
+        var items = arr.filter(function (x) { return x.item.roleId === r.id; });
+        if (items.length) groups.push({ key: 'r:' + r.id, title: r.name, color: r.color, on: r.on, items: items });
+      });
+      var none = arr.filter(function (x) { return !x.item.roleId; });
+      if (none.length) groups.push({ key: 'none', title: '未分配', color: '', on: 1, items: none });
+      // 已删/缺失角色：roleId 无对应「未删除」角色（含同步来的墓碑）→ 按 roleId 聚为快照组（沿用条目 roleName 快照）
+      var orphans = {};
+      arr.forEach(function (x) {
+        var rid = x.item.roleId;
+        if (!rid) return;
+        var rr = store.role(rid);
+        if (rr && !rr.del) return; // 有效角色已由 rolesActive 组覆盖
+        var g = orphans[rid];
+        if (!g) {
+          orphans[rid] = { key: 'd:' + rid, title: String(x.item.roleName || '').trim().slice(0, 10) || '原角色', color: '', on: 0, del: 1, items: [x], snapTs: x.item.ts };
+        } else {
+          g.items.push(x);
+          if (x.item.ts > g.snapTs && x.item.roleName) { g.snapTs = x.item.ts; g.title = x.item.roleName; }
+        }
+      });
+      Object.keys(orphans).forEach(function (k) { groups.push(orphans[k]); });
+      out[q] = groups;
     });
     return out;
   };
@@ -515,6 +594,19 @@ window.MT.version = '1.2.0';
       });
     });
     return n;
+  };
+  // 角色条目批量迁移：把 fromId 角色下全部条目转挂到 toId（'' = 转为未分配）；
+  // 迁移写入目标角色现名快照，供删除角色时「迁移到其他角色 / 转为未分配」使用
+  store.roleTransfer = function (fromId, toId) {
+    var to = toId ? resolveRole(toId) : { roleId: '', roleName: '' };
+    var changed = false;
+    store.lists.forEach(function (l) {
+      l.items.forEach(function (it) {
+        if (it.roleId === fromId) { it.roleId = to.roleId; it.roleName = to.roleName; changed = true; }
+      });
+    });
+    if (changed) bump('lists');
+    return changed;
   };
   // 角色下未删除条目数（删除角色前提示用）
   store.itemCountByRole = function (roleId) {

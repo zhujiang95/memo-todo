@@ -1,5 +1,6 @@
 /* ===== 备忘待办 memo-todo · 页面交互 =====
- * 四个标签页：清单（分组清单勾选）/ 便签（自由卡片）/ 四象限（未完成条目按象限聚合）/ 我的（同步说明与备份）。
+ * 四个标签页：清单（分组清单勾选）/ 便签（自由卡片）/ 四象限（条目按象限聚合，待办/已完成双视图，
+ *   「全部」视图象限内按角色分区小标题）/ 我的（同步说明与备份）。
  * 底部 FAB 随标签页切换动作：清单页=新建清单，便签页=新建便签，四象限/我的页隐藏。
  */
 (function () {
@@ -8,7 +9,7 @@
   var VERSION = window.MT.version;
   var S = window.MT.store;
 
-  var state = { tab: 'lists', qLists: '', qNotes: '', roleLists: '', roleQuad: '' }; // tab: lists | notes | quad | me；roleXxx：待办角色筛选（'' 全部 / '__none__' 未分配 / 角色ID）
+  var state = { tab: 'lists', qLists: '', qNotes: '', roleLists: '', roleQuad: '', quadView: 'todo' }; // tab: lists | notes | quad | me；roleXxx：待办角色筛选（'' 全部 / '__none__' 未分配 / 角色ID）；quadView：四象限视图 todo | done
 
   /* ---------- 四象限定义（0~3，与 store 的 item.q 对应；标题可自定义，见 store.quadTitle） ---------- */
   var QUADS = [
@@ -31,6 +32,42 @@
     else folded[lid] = true;
     saveFold();
     renderLists();
+  }
+
+  /* ---------- 角色筛选偏好（纯 UI 偏好，不同步；'' 全部 / '__none__' 未分配 / roleId 原样往返） ---------- */
+  var KEY_ROLE_PREF = 'mt_ui_role';
+  function saveRolePref() {
+    try { localStorage.setItem(KEY_ROLE_PREF, JSON.stringify({ lists: state.roleLists, quad: state.roleQuad })); } catch (e) { /* 忽略 */ }
+  }
+  (function () { // 启动即回填（先于首次 render）；兼容两种历史格式：
+    // 新 JSON {lists,quad} / 老裸值（'__none__' 或 roleId 原样字符串，主壳 widget-data.js 同款判断）
+    try {
+      var raw = localStorage.getItem(KEY_ROLE_PREF);
+      if (raw) {
+        if (raw.charAt(0) === '{') {
+          var o = JSON.parse(raw);
+          if (o && typeof o === 'object') {
+            if (typeof o.lists === 'string') state.roleLists = o.lists;
+            if (typeof o.quad === 'string') state.roleQuad = o.quad;
+          }
+        } else {
+          state.roleLists = raw;
+          state.roleQuad = raw;
+        }
+      }
+    } catch (e) { /* 忽略损坏数据 */ }
+  })();
+  // 偏好指向的角色已删除/不存在（跨端同步删除等）→ 自动回落「全部」，避免空筛选视图
+  function normRolePrefs() {
+    function ok(v) {
+      if (!v || v === '__none__') return true;
+      var r = S.role(v);
+      return !!(r && !r.del);
+    }
+    var dirty = false;
+    if (!ok(state.roleLists)) { state.roleLists = ''; dirty = true; }
+    if (!ok(state.roleQuad)) { state.roleQuad = ''; dirty = true; }
+    if (dirty) saveRolePref();
   }
 
   /* ---------- 搜索高亮 ---------- */
@@ -89,16 +126,16 @@
 
   /* ---------- 角色筛选条（清单/四象限共用） ---------- */
   function roleChipsHtml(cur, counts) {
-    var roles = S.rolesActive(false); // 含停用（条目仍可能挂着），筛选时显示
-    function chip(val, label, n) {
-      return '<button type="button" class="role-chip' + (cur === val ? ' on' : '') + '" data-role="' + val + '">' +
+    var roles = S.rolesActive(false); // 含停用（条目仍可能挂着），筛选时显示原名称
+    function chip(val, label, n, off) {
+      return '<button type="button" class="role-chip' + (cur === val ? ' on' : '') + (off ? ' off' : '') + '" data-role="' + val + '">' +
         esc(label) + (n ? '<i>' + n + '</i>' : '') + '</button>';
     }
-    var html = '<div class="role-chips" data-rolebar="1">' + chip('', '全部', 0);
+    var html = '<div class="role-chips" data-rolebar="1">' + chip('', '全部', 0, false);
     roles.forEach(function (r) {
-      html += chip(r.id, r.name, counts ? S.pendingByRole(r.id) : 0);
+      html += chip(r.id, r.name, counts ? S.pendingByRole(r.id) : 0, !r.on);
     });
-    html += chip('__none__', '未分配', counts ? S.pendingByRole('__none__') : 0);
+    html += chip('__none__', '未分配', counts ? S.pendingByRole('__none__') : 0, false);
     return html + '</div>';
   }
   function bindRoleChips(containerId, stateKey) {
@@ -106,6 +143,7 @@
       var b = e.target.closest('[data-role]');
       if (!b) return;
       state[stateKey] = b.dataset.role;
+      saveRolePref(); // 偏好落盘，下次启动回填
       render();
     });
   }
@@ -161,6 +199,7 @@
             '<span class="td-check" data-act="toggle">' + (it.done ? '✓' : '') + '</span>' +
             '<span class="td-text">' + hl(it.text, q) + '</span>' +
             (rn ? '<span class="td-role" style="background:' + roleColorOf(it.roleId) + '">' + esc(rn) + '</span>' : '') +
+            dueBadge(it.due) +
             '</div>';
         });
         html += '</div>';
@@ -179,6 +218,13 @@
   function roleColorOf(roleId) {
     var r = roleId ? S.role(roleId) : null;
     return (r && !r.del) ? r.color : '#9aa';
+  }
+  // 截止日徽标：📅 MM-DD；已过期红、当天橙、其余随正文色（无 due 返回空）；颜色走 CSS 变量适配暗夜
+  function dueBadge(due) {
+    if (!due) return '';
+    var t = S.todayStr();
+    var cls = due < t ? ' overdue' : (due === t ? ' today' : '');
+    return '<span class="due-badge' + cls + '">📅 ' + due.slice(5) + '</span>';
   }
 
   /* ---------- 渲染：便签页 ---------- */
@@ -214,29 +260,55 @@
     wrap.innerHTML = html;
   }
 
-  /* ---------- 渲染：四象限页 ---------- */
+  /* ---------- 渲染：四象限页 ----------
+   * chips 行渲染到独立容器 #quadRoleBar（在 .quad-grid 之外）——旧版直接塞进 grid
+   * 导致 chips 被压成一个网格单元、与象限卡片挤在一起错乱，此为布局修复关键。
+   * 视图：todo（未完成，默认）/ done（已完成）；角色筛选 ''=全部（象限内按角色分区小标题）
+   * / '__none__'=未分配 / 角色ID=该角色平铺。
+   */
   function renderQuad() {
     var rf = state.roleQuad;
-    var agg = S.quadrantItems(rf);
-    var html = roleChipsHtml(rf, true);
+    var doneView = state.quadView === 'done';
+    $('quadSeg').querySelectorAll('[data-qv]').forEach(function (b) {
+      b.classList.toggle('on', b.dataset.qv === state.quadView);
+    });
+    $('quadRoleBar').innerHTML = roleChipsHtml(rf, !doneView); // 已完成视图不显示未完成数角标
+    var grouped = !rf; // 「全部」视图：象限内按角色分区
+    var agg = S.quadrantItems(rf, doneView);
+    var groups = grouped ? S.quadrantGroups(rf, doneView) : null;
+    var html = '';
     QUADS.forEach(function (qd) {
-      var arr = agg[qd.q];
-      var isDefault = S.quadTitle(qd.q) === qd.name;
+      var cellGroups = groups ? groups[qd.q] : [{ key: 'all', title: '', color: '', on: 1, items: agg[qd.q] }];
+      var total = 0;
+      cellGroups.forEach(function (g) { total += g.items.length; });
       html += '<div class="quad-cell q' + qd.q + '">' +
         '<div class="qc-head"><b>' + qd.icon + ' <span class="qc-name" data-q="' + qd.q + '" title="点击改名">' + esc(S.quadTitle(qd.q)) + '</span>' +
         '<span class="qc-edit" data-q="' + qd.q + '">✎</span></b>' +
-        '<span class="qc-count">' + arr.length + '</span></div><div class="qc-items">';
-      if (!arr.length) html += '<div class="qc-empty">暂无</div>';
-      arr.forEach(function (r) {
-        var rn = S.roleNameOf(r.item.roleId, r.item.roleName);
-        html += '<div class="q-row" data-lid="' + r.listId + '" data-iid="' + r.item.id + '">' +
-          '<span class="td-check" data-act="qtoggle"></span>' +
-          '<span class="q-main"><span class="q-list">' + esc(r.listName) + '</span>' +
-          '<span class="q-text">' + esc(r.item.text) + (rn ? '<i class="q-role" style="color:' + roleColorOf(r.item.roleId) + '"> ' + esc(rn) + '</i>' : '') + '</span></span></div>';
+        '<span class="qc-count">' + total + '</span></div><div class="qc-items">';
+      if (!total) html += '<div class="qc-empty">' + (doneView ? '无已完成' : '暂无') + '</div>';
+      cellGroups.forEach(function (g) {
+        var open = grouped && g.title;
+        if (open) {
+          html += '<div class="q-group"><div class="qg-head">' +
+            (g.color ? '<i class="rp-dot" style="background:' + g.color + '"></i>' : '') +
+            '<span class="qg-name">' + esc(g.title) + '</span>' +
+            (g.del || g.on ? '' : '<span class="qg-off">已停用</span>') +
+            '<i class="n">' + g.items.length + '</i></div>';
+        }
+        g.items.forEach(function (r) { html += quadRowHtml(r, doneView); });
+        if (open) html += '</div>';
       });
       html += '</div></div>';
     });
     $('quadWrap').innerHTML = html;
+  }
+  // 四象限条目行：角色由「全部」视图的分区小标题或筛选 chips 表达，行内不再重复徽标
+  function quadRowHtml(r, doneView) {
+    var it = r.item;
+    return '<div class="q-row" data-lid="' + r.listId + '" data-iid="' + it.id + '">' +
+      '<span class="td-check" data-act="qtoggle">' + (doneView && it.done ? '✓' : '') + '</span>' +
+      '<span class="q-main"><span class="q-list">' + esc(r.listName) + '</span>' +
+      '<span class="q-text' + (it.done ? ' did' : '') + '">' + esc(it.text) + dueBadge(it.due) + '</span></span></div>';
   }
 
   /* ---------- 四象限标题编辑 ---------- */
@@ -274,6 +346,7 @@
   }
 
   function render() {
+    normRolePrefs(); // 偏好指向的角色已被删（跨端同步）→ 回落「全部」
     document.querySelectorAll('.tabbar button').forEach(function (b) {
       b.classList.toggle('on', b.dataset.tab === state.tab);
     });
@@ -288,6 +361,7 @@
     else if (state.tab === 'notes') renderNotes();
     else if (state.tab === 'quad') renderQuad();
     else renderMe();
+    if (window.XJWidget) window.XJWidget.push(); // 数据/视图变化 → 刷新桌面小组件（widget-data.js 提供推送）
   }
 
   /* ---------- 表单弹层 ---------- */
@@ -443,6 +517,7 @@
       '<div class="f-field"><input id="fText" class="f-input" maxlength="100" value="' + esc(it.text) + '"></div>' +
       '<div class="f-field"><label>象限</label>' + quadChips(curQ) + '</div>' +
       '<div class="f-field"><label>角色</label>' + rolePickHtml(it.roleId) + '</div>' +
+      '<div class="f-field"><label>截止日期</label><input type="date" id="ei_due" class="f-input" value="' + esc(it.due || '') + '"></div>' +
       '<div class="f-acts2"><button id="fToggle" class="btn">' + (it.done ? '标为未完成' : '标为已完成') + '</button>' +
       '<button id="fDel" class="btn danger">删除</button></div>' +
       '<button id="fSave" class="btn primary block f-submit">保存</button>'
@@ -467,6 +542,8 @@
       S.itemUpdate(lid, iid, t);
       if (picked !== curQ) S.itemSetQuadrant(lid, iid, picked);
       if (pickedRole !== (it.roleId || '')) S.itemSetRole(lid, iid, pickedRole);
+      var newDue = $('ei_due').value || '';
+      if (newDue !== (it.due || '')) S.itemSetDue(lid, iid, newDue); // 留空 = 清除截止日
       closeSheet();
       toast('已保存');
     });
@@ -612,15 +689,71 @@
       else if (act === 'down') { S.roleMove(rid, 1); sheetRoles(); }
       else if (act === 'on') { S.roleUpdate(rid, { on: !r.on }); sheetRoles(); }
       else if (act === 'edit') sheetRoleEdit(rid);
-      else if (act === 'del') {
-        var n = S.itemCountByRole(rid);
-        confirmDo('删除角色「' + r.name + '」',
-          n ? '该角色下有 ' + n + ' 条待办，删除后这些条目保留原角色名称显示、不再随角色变化，并同步到其他设备。确定删除？'
-            : '删除后同步到其他设备，确定？', true, function () {
-              S.roleRemove(rid);
-              sheetRoles();
-            });
+      else if (act === 'del') sheetRoleDel(rid);
+    });
+  }
+
+  /* 删除角色：有关联待办时四选（保留原角色名称 / 迁移到其他角色 / 转为未分配 / 取消删除）；
+   * 无关联待办时仅「确认删除 / 取消」。保留原名 = 条目保留 roleId+roleName 快照（roleRemove 逻辑删除墓碑），
+   * 迁移/转未分配 = 先 roleTransfer 批量改挂条目再 roleRemove。 */
+  function sheetRoleDel(rid) {
+    var r = S.role(rid);
+    if (!r || r.del) return;
+    var n = S.itemCountByRole(rid);
+    var others = S.rolesActive(true).filter(function (x) { return x.id !== rid; });
+    var html = '<div class="f-title">删除角色「' + esc(r.name) + '」</div>' +
+      '<div class="f-sub">' + (n
+        ? '该角色下有 ' + n + ' 条待办，请选择处理方式（结果同步到其他设备）'
+        : '该角色下没有待办，删除后同步到其他设备') + '</div>';
+    if (n) {
+      html += '<div class="del-opts">' +
+        '<button type="button" class="btn block" data-delact="keep">保留原角色名称<span class="do-sub">待办保留为文字标签，不再随角色变化</span></button>' +
+        '<button type="button" class="btn block" data-delact="move"' + (others.length ? '' : ' disabled') + '>迁移到其他角色<span class="do-sub">' + (others.length ? '把待办转挂到另一个角色' : '没有其他可用角色') + '</span></button>' +
+        '<button type="button" class="btn block" data-delact="none">转为未分配<span class="do-sub">待办清除角色标记，归入「未分配」</span></button>' +
+        '</div>';
+    } else {
+      html += '<div class="del-opts"><button type="button" class="btn block danger" data-delact="keep">确认删除<span class="do-sub">不涉及任何待办</span></button></div>';
+    }
+    html += '<button id="fCancelDel" class="btn block">取消删除</button>';
+    openSheet(html);
+    $('sheetBody').addEventListener('click', function (e) {
+      if (e.target.closest('#fCancelDel')) { closeSheet(); return; }
+      var b = e.target.closest('[data-delact]');
+      if (!b || b.disabled) return;
+      var act = b.dataset.delact;
+      if (act === 'keep') {
+        S.roleRemove(rid); // 逻辑删除，条目快照原样保留
+        closeSheet();
+        toast('已删除，待办保留原角色名称');
+      } else if (act === 'none') {
+        S.roleTransfer(rid, '');
+        S.roleRemove(rid);
+        closeSheet();
+        toast('已删除，待办转为未分配');
+      } else if (act === 'move') {
+        sheetRoleDelTarget(rid, others);
       }
+    });
+  }
+  // 「迁移到其他角色」二级选择：选目标角色 → 迁移条目 → 删除角色
+  function sheetRoleDelTarget(rid, others) {
+    var r = S.role(rid);
+    if (!r || r.del) return;
+    var html = '<div class="f-title">迁移到其他角色</div>' +
+      '<div class="f-sub">「' + esc(r.name) + '」的全部待办将转挂到所选角色，然后删除该角色</div><div class="quad-chips role-pick">';
+    others.forEach(function (o) {
+      html += '<button type="button" data-rid="' + o.id + '" class="qchip"><i class="rp-dot" style="background:' + o.color + '"></i>' + esc(o.name) + '</button>';
+    });
+    html += '</div><button id="fBackDel" class="btn block">返回</button>';
+    openSheet(html);
+    $('sheetBody').addEventListener('click', function (e) {
+      if (e.target.closest('#fBackDel')) { sheetRoleDel(rid); return; }
+      var b = e.target.closest('[data-rid]');
+      if (!b) return;
+      S.roleTransfer(rid, b.dataset.rid);
+      S.roleRemove(rid);
+      closeSheet();
+      toast('已迁移待办并删除角色');
     });
   }
 
@@ -764,9 +897,17 @@
     bindSearch('qLists', 'qListsClear', 'qLists');
     bindSearch('qNotes', 'qNotesClear', 'qNotes');
 
-    // 角色筛选条（清单 / 四象限）
+    // 角色筛选条（清单 / 四象限）；四象限的 chips 在独立容器 quadRoleBar（grid 之外）
     bindRoleChips('listsWrap', 'roleLists');
-    bindRoleChips('quadWrap', 'roleQuad');
+    bindRoleChips('quadRoleBar', 'roleQuad');
+
+    // 四象限视图切换：待办 / 已完成
+    $('quadSeg').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-qv]');
+      if (!b) return;
+      state.quadView = b.dataset.qv;
+      render();
+    });
 
     // 便签页：点卡片编辑
     $('notesWrap').addEventListener('click', function (e) {
@@ -814,7 +955,21 @@
 
   function init() {
     bind();
+    // 小组件深链：?tab=quad 切四象限页；?open=<itemId> 打开该条目编辑弹层；参数异常一律静默忽略
+    var jumpList = '', jumpItem = '';
+    try {
+      var sp = new URLSearchParams(location.search);
+      if (sp.get('tab') === 'quad') state.tab = 'quad';
+      var oid = sp.get('open') || '';
+      if (oid) {
+        S.lists.forEach(function (l) {
+          l.items.forEach(function (x) { if (x.id === oid) jumpList = l.id; });
+        });
+        jumpItem = jumpList ? oid : '';
+      }
+    } catch (e) { /* 忽略 */ }
     render();
+    if (jumpItem) setTimeout(function () { sheetEditItem(jumpList, jumpItem); }, 350); // 延时 350ms 等首屏渲染稳定
     S.onChange = render;
     if (window.XJSync) {
       window.XJSync.onChange = render;
