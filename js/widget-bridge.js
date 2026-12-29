@@ -1,11 +1,15 @@
-/* ===== memo-todo · 桌面小组件桥（req9.2/9.3，2026-12-27）=====
+/* ===== memo-todo · 桌面小组件桥（req9.2/9.3，2026-12-27；2026-12-29 桌面直操作回放）=====
  * 深链入口（小组件 → MainActivity → index.html?wt=...）：
- *   wt=toggle&tid=<id>   勾选/取消待办（组件行点击），toast 后留在当前页
- *   wt=add [&q=0..3]     快捷新增（可填标题/角色/象限/截止日）
  *   wt=cfg               待办小组件设置（角色/已完成/透明度/数量/排序/截止时间）
- *   wt=quadadd&q=0..3    四象限快捷新增（预设象限）
- *   wt=quadcfg           四象限小组件设置
+ *   wt=quadcfg           四象限小组件设置（角色/已完成/每象限条数/排序/透明度/时间重复/农历节日/点击行为）
+ *   wt=openitem&tid=<id> 打开条目详情编辑（组件行标题/时间点击，按 cfg.quad.click 可选 wt=quad）
+ *   wt=refresh           刷新：重建 widget_data.json 并推送（应用在后台时不打扰前台输入）
  *   wt=quad / wt=list    打开四象限/清单页（app.js 默认行为，无需处理）
+ *   （wt=toggle / wt=quadadd 已随 2.1.3 桌面直操作退役：勾选走组件广播、新增走桌面弹窗）
+ * 桌面操作队列回放（不依赖 wt，模块页每次加载都执行）：
+ *   Android 侧桌面直操作（复选框勾选 / 弹窗新增）写入 files/widget_ops.json，
+ *   本脚本读队列回放进 localStorage（幂等：toggle 按 done 目标态、add 按条目 id 已存在跳过），
+ *   完成后 clearWidgetOps 清队列并推送桌面组件。localStorage 仍是唯一权威数据源。
  * 配置存 localStorage xj_widget_cfg（结构与 mini-family/js/widget-data.js 契约一致），
  * 保存后 XJWidget.push() 立即刷新桌面；ES5、无框架依赖、不侵入 app.js。
  */
@@ -16,11 +20,63 @@
     var m = new RegExp('(?:^|[?&])' + k + '=([^&]*)').exec(location.search || '');
     return m ? decodeURIComponent(m[1]) : '';
   }
-  var WT = qp('wt');
-  if (!WT) return; // 普通打开：不注入任何行为
 
   var S = window.MT && MT.store;
   var toastTimer = null;
+
+  // ---------- 桌面操作队列回放（store.js 已同步加载完成，可直接执行） ----------
+  function findItem(tid) {
+    var hit = null, lid = '';
+    S.lists.forEach(function (l) {
+      if (hit) return;
+      (l.items || []).forEach(function (it) {
+        if (!hit && it.id === tid) { hit = it; lid = l.id; }
+      });
+    });
+    return hit ? { it: hit, lid: lid } : null;
+  }
+  function replayWidgetOps() {
+    if (!(window.AndroidBridge && AndroidBridge.readWidgetOps) || !S) return;
+    var ops;
+    try { ops = JSON.parse(AndroidBridge.readWidgetOps() || '[]'); } catch (e) { ops = []; }
+    if (!ops || !ops.length) return;
+    var changed = false;
+    ops.forEach(function (op) {
+      if (!op) return;
+      if (op.op === 'toggle' && op.tid) {
+        // 幂等：条目不存在（已删）或 done 已是目标态则跳过
+        var f = findItem(op.tid);
+        if (f && (!!f.it.done !== !!op.done)) { S.itemToggle(f.lid, op.tid); changed = true; }
+      } else if (op.op === 'add' && op.text) {
+        // 幂等：桌面弹窗与 APP 共享 localStorage，正常情况下条目已存在（按 op.id 查）
+        if (op.id && findItem(op.id)) return;
+        if (!S.lists.length) S.listAdd('快捷添加', '📋');
+        var lid = S.lists.length ? S.lists[0].id : '';
+        if (!lid) return;
+        var l = S.list(lid);
+        var before = l.items.length;
+        S.itemAdd(lid, op.text, op.q, op.roleId || '');
+        var after = S.list(lid);
+        if (after && after.items.length > before) {
+          var nid = after.items[after.items.length - 1].id;
+          if (op.time && (op.time.due || op.time.tmode || op.time.rep)) {
+            S.itemSetTime(lid, nid, op.time);
+          }
+          changed = true;
+        }
+      }
+    });
+    try { AndroidBridge.clearWidgetOps(); } catch (e) { /* 清失败下轮重放（幂等无害） */ }
+    if (changed && window.XJWidget && XJWidget.push) XJWidget.push(); // 回放后重建桌面快照
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', replayWidgetOps);
+  } else {
+    replayWidgetOps();
+  }
+
+  var WT = qp('wt');
+  if (!WT) return; // 普通打开：回放完成后不注入其他行为
 
   function toast(msg) {
     var t = document.getElementById('toast');
@@ -42,9 +98,11 @@
   }
 
   // ---------- 组件配置（与 widget-data.js WCFG_DEF 同源；缺失字段落默认值） ----------
+  // quad.count = 每象限条数（1..4）；click：'detail' 行点击进详情 / 'quad' 进四象限页；
+  // showTime：组件是否显示时间与重复行；showLunar：时间选择面板是否显示农历/节日
   var WCFG_DEF = {
     todo: { role: 'all', showDone: false, count: 6, sort: 'due', showDue: true, opacity: 3 },
-    quad: { role: 'all', showDone: false, count: 6, q: 0, sort: 'due', showDue: true, opacity: 3 }
+    quad: { role: 'all', showDone: false, count: 3, q: 0, sort: 'due', showTime: true, opacity: 3, click: 'detail', showLunar: true }
   };
   function cfg(sec) {
     var all = readJSON('xj_widget_cfg', null) || {};
@@ -64,18 +122,14 @@
   }
 
   function roleOptions() {
-    // [{id:'', name:'未分配'}] + 启用角色（mt_roles_v1：{id,name,del,on}）
+    // [{id:'', name:'未分配'}] + 全局角色（xj_roles_v1，2026-12-28 起；原 mt_roles_v1）
     var out = [{ id: '', name: '未分配' }];
-    var roles = readJSON('mt_roles_v1', []) || [];
+    var roles = window.XJRoles ? window.XJRoles.list(true)
+      : (readJSON('xj_roles_v1', []) || []);
     roles.forEach(function (r) {
       if (r && r.name && !r.del) out.push({ id: r.id, name: r.name });
     });
     return out;
-  }
-  function quadTitle(q) {
-    var cfgs = readJSON('mt_quad_v1', null);
-    if (cfgs && cfgs[q] && cfgs[q].name) return cfgs[q].name;
-    return ['重要且紧急', '重要不紧急', '紧急不重要', '不紧急不重要'][q];
   }
 
   // ---------- 自绘弹层（不依赖 app.js 的 sheet，避免耦合） ----------
@@ -105,45 +159,9 @@
     });
   }
 
-  // ---------- 快捷新增（精简表单：标题/角色/象限/截止日；优先级与详情补充走完整编辑页） ----------
-  function quickAdd(presetQ) {
-    if (!S) { toast('应用尚未就绪，请稍后再试'); return; }
-    var roles = roleOptions();
-    var q = Math.min(3, Math.max(0, parseInt(presetQ, 10) || 0));
-    var roleSel = roles.map(function (r) {
-      return '<option value="' + esc(r.id) + '">' + esc(r.name) + '</option>';
-    }).join('');
-    var quadSel = [0, 1, 2, 3].map(function (i) {
-      return '<option value="' + i + '"' + (i === q ? ' selected' : '') + '>' + esc(i + 1) + ' · ' + esc(quadTitle(i)) + '</option>';
-    }).join('');
-    var today = new Date();
-    var todayStr = today.getFullYear() + '-' + pad(today.getMonth() + 1) + '-' + pad(today.getDate());
-    function pad(n) { return n < 10 ? '0' + n : '' + n; }
-    openOverlay('快捷新增待办',
-      '<div class="wtb-field"><label>标题 *</label>' +
-      '<input id="wtb-title" type="text" maxlength="60" placeholder="要做什么？第一行即标题"></div>' +
-      '<div class="wtb-row2">' +
-      '<div class="wtb-field"><label>象限</label><select id="wtb-q">' + quadSel + '</select></div>' +
-      '<div class="wtb-field"><label>角色</label><select id="wtb-role"><option value="">未分配</option>' + roleSel + '</select></div>' +
-      '</div>' +
-      '<div class="wtb-field"><label>截止日（可空）</label><input id="wtb-due" type="date" min="2000-01-01"></div>' +
-      '<div class="wtb-tip">优先级、备注等进应用后在详情里补充</div>',
-      function (close) {
-        var title = (document.getElementById('wtb-title').value || '').trim();
-        if (!title) { toast('请先填写标题'); return false; }
-        var qv = parseInt(document.getElementById('wtb-q').value, 10) || 0;
-        var roleId = document.getElementById('wtb-role').value;
-        var due = document.getElementById('wtb-due').value || '';
-        var target = S.lists.length ? S.lists[0].id : S.listAdd('快捷添加', '📋');
-        S.itemAdd(target, title, qv, roleId, due); // 角色快照由 resolveRole 处理
-        toast('已添加到「' + quadTitle(qv) + '」');
-        if (window.XJWidget && XJWidget.push) XJWidget.push();
-      });
-    var t = document.getElementById('wtb-title');
-    if (t) t.focus();
-  }
-
   // ---------- 组件设置 ----------
+  // todo：角色/已完成/显示数量(3..10)/排序/透明度/显示截止时间
+  // quad：角色/已完成/每象限条数(1..4)/排序/透明度/显示时间与重复/农历节日/点击行为
   function widgetSettings(sec) {
     var c = cfg(sec);
     var isQuad = sec === 'quad';
@@ -153,57 +171,74 @@
       roles.map(function (r) {
         return '<option value="' + esc(r.id) + '"' + (c.role === r.id ? ' selected' : '') + '>' + esc(r.name) + '</option>';
       }).join('');
-    var countSel = [3, 4, 5, 6, 7, 8, 9, 10].map(function (n) {
+    var counts = isQuad ? [1, 2, 3, 4] : [3, 4, 5, 6, 7, 8, 9, 10];
+    var countSel = counts.map(function (n) {
       return '<option value="' + n + '"' + (parseInt(c.count, 10) === n ? ' selected' : '') + '>' + n + ' 条</option>';
     }).join('');
-    var sortSel = '<option value="due"' + (c.sort === 'due' ? ' selected' : '') + '>截止日优先</option>' +
-      '<option value="default"' + (c.sort === 'default' ? ' selected' : '') + '>添加顺序</option>';
+    var sortSel = '<option value="due"' + (c.sort === 'due' ? ' selected' : '') + '>时间优先（截止日早在前）</option>' +
+      '<option value="default"' + (c.sort === 'default' ? ' selected' : '') + '>最新添加</option>';
     var opaSel = '<option value="1"' + (parseInt(c.opacity, 10) === 1 ? ' selected' : '') + '>较透（15%）</option>' +
       '<option value="2"' + (parseInt(c.opacity, 10) === 2 ? ' selected' : '') + '>中（45%）</option>' +
       '<option value="3"' + (parseInt(c.opacity, 10) === 3 ? ' selected' : '') + '>较低（70%）</option>' +
       '<option value="4"' + (parseInt(c.opacity, 10) === 4 ? ' selected' : '') + '>不透明</option>';
-    var quadSel = isQuad ? ('<div class="wtb-field"><label>展示象限</label><select id="wtb-set-q">' +
-      [0, 1, 2, 3].map(function (i) {
-        return '<option value="' + i + '"' + (parseInt(c.q, 10) === i ? ' selected' : '') + '>' + esc(i + 1) + ' · ' + esc(quadTitle(i)) + '</option>';
-      }).join('') + '</select></div>') : '';
+    var clickSel = '<option value="detail"' + ((c.click || 'detail') === 'detail' ? ' selected' : '') + '>打开条目详情</option>' +
+      '<option value="quad"' + (c.click === 'quad' ? ' selected' : '') + '>打开四象限页</option>';
     openOverlay(isQuad ? '四象限组件设置' : '待办组件设置',
       '<div class="wtb-field"><label>角色筛选</label><select id="wtb-set-role">' + roleSel + '</select></div>' +
-      quadSel +
       '<label class="wtb-switch"><input id="wtb-set-done" type="checkbox"' + (c.showDone ? ' checked' : '') + '><span>显示已完成事项</span></label>' +
-      '<label class="wtb-switch"><input id="wtb-set-due" type="checkbox"' + (c.showDue ? ' checked' : '') + '><span>显示截止时间</span></label>' +
-      '<div class="wtb-field"><label>显示数量</label><select id="wtb-set-count">' + countSel + '</select></div>' +
+      (isQuad
+        ? '<label class="wtb-switch"><input id="wtb-set-time" type="checkbox"' + (c.showTime !== false ? ' checked' : '') + '><span>显示时间与重复规则</span></label>' +
+        '<div class="wtb-field"><label>每象限显示条数</label><select id="wtb-set-count">' + countSel + '</select></div>' +
+        '<div class="wtb-field"><label>点击事项</label><select id="wtb-set-click">' + clickSel + '</select></div>' +
+        '<label class="wtb-switch"><input id="wtb-set-lunar" type="checkbox"' + (c.showLunar !== false ? ' checked' : '') + '><span>新增时显示农历与节日</span></label>'
+        : '<label class="wtb-switch"><input id="wtb-set-due" type="checkbox"' + (c.showDue ? ' checked' : '') + '><span>显示截止时间</span></label>' +
+        '<div class="wtb-field"><label>显示数量</label><select id="wtb-set-count">' + countSel + '</select></div>') +
       '<div class="wtb-field"><label>排序方式</label><select id="wtb-set-sort">' + sortSel + '</select></div>' +
       '<div class="wtb-field"><label>组件透明度</label><select id="wtb-set-opa">' + opaSel + '</select></div>' +
-      '<div class="wtb-tip">保存后桌面组件立即生效；不同尺寸组件共用本配置</div>',
+      '<div class="wtb-tip">保存后桌面组件立即生效；不同尺寸组件共用本配置（组件会按桌面空间自动减少条数）</div>',
       function () {
-        saveCfg(sec, {
-          role: document.getElementById('wtb-set-role').value,
+        var roleVal = document.getElementById('wtb-set-role').value;
+        var patch = {
+          role: roleVal,
           showDone: document.getElementById('wtb-set-done').checked,
-          showDue: document.getElementById('wtb-set-due').checked,
-          count: parseInt(document.getElementById('wtb-set-count').value, 10) || 6,
+          count: parseInt(document.getElementById('wtb-set-count').value, 10) || (isQuad ? 3 : 6),
           sort: document.getElementById('wtb-set-sort').value,
-          opacity: parseInt(document.getElementById('wtb-set-opa').value, 10) || 3,
-          q: isQuad ? (parseInt(document.getElementById('wtb-set-q').value, 10) || 0) : undefined
-        });
+          opacity: parseInt(document.getElementById('wtb-set-opa').value, 10) || 3
+        };
+        if (isQuad) {
+          patch.showTime = document.getElementById('wtb-set-time').checked;
+          patch.click = document.getElementById('wtb-set-click').value === 'quad' ? 'quad' : 'detail';
+          patch.showLunar = document.getElementById('wtb-set-lunar').checked;
+        } else {
+          patch.showDue = document.getElementById('wtb-set-due').checked;
+        }
+        saveCfg(sec, patch);
+        if (isQuad) {
+          // req9.3-⑥ 与应用内四象限页保持一致：组件角色筛选同步写应用内象限页偏好（mt_ui_role.quad）
+          try {
+            var uiRole = {};
+            try { uiRole = JSON.parse(localStorage.getItem('mt_ui_role') || '{}') || {}; } catch (e2) { uiRole = {}; }
+            if (typeof uiRole !== 'object' || !uiRole) uiRole = {};
+            uiRole.quad = roleVal;
+            localStorage.setItem('mt_ui_role', JSON.stringify(uiRole));
+          } catch (e3) { /* 偏好同步失败不影响组件配置保存 */ }
+        }
         toast('已保存，桌面组件将更新');
       });
   }
 
-  // ---------- 勾选/取消 ----------
-  function doToggle(tid) {
-    if (!S) { toast('应用尚未就绪，请稍后再试'); return; }
-    var hit = null, listId = '';
-    S.lists.forEach(function (l) {
-      if (hit) return;
-      (l.items || []).forEach(function (it) {
-        if (!hit && it.id === tid) { hit = it; listId = l.id; }
-      });
-    });
-    if (!hit) { toast('该待办不存在（可能已被删除）'); return; }
-    var wasDone = !!hit.done;
-    S.itemToggle(listId, tid);
-    toast(wasDone ? '已取消完成' : '已完成 ✔');
-    if (window.XJWidget && XJWidget.push) XJWidget.push();
+  // ---------- 打开条目详情（组件行标题/时间点击，cfg.quad.click='detail' 时） ----------
+  function openItem(tid) {
+    if (window.MT && MT.ui && MT.ui.editItem) MT.ui.editItem(tid);
+    else toast('页面尚未就绪，请稍后再试');
+  }
+
+  // ---------- 刷新：重建 payload 并推送（wt=refresh；MainActivity 常驻时静默执行不弹页面） ----------
+  function doRefresh() {
+    if (window.XJWidget && XJWidget.push) {
+      XJWidget.push();
+      toast('桌面组件数据已刷新');
+    } else toast('刷新不可用');
   }
 
   // ---------- 样式（沿用模块主题变量，暗夜自动适配） ----------
@@ -229,11 +264,10 @@
   // ---------- 分发 ----------
   function run() {
     switch (WT) {
-      case 'toggle': doToggle(qp('tid')); break;
-      case 'add': quickAdd(qp('q')); break;
       case 'cfg': widgetSettings('todo'); break;
-      case 'quadadd': quickAdd(qp('q')); break;
       case 'quadcfg': widgetSettings('quad'); break;
+      case 'openitem': openItem(qp('tid')); break;
+      case 'refresh': doRefresh(); break;
       default: break; // list/quad：app.js 默认行为
     }
   }

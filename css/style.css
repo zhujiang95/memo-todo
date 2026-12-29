@@ -532,6 +532,11 @@ mark { background: #ffe89a; color: inherit; padding: 0 1px; border-radius: 3px; 
   padding: 0 4px; cursor: pointer; flex: none;
 }
 .qc-edit:active { color: var(--primary); }
+.qc-add {
+  font-size: 13px; color: var(--muted);
+  padding: 0 4px; cursor: pointer; flex: none;
+}
+.qc-add:active { color: var(--primary); }
 
 /* 删除角色处理选项（保留原名/迁移/转未分配） */
 .del-opts { display: flex; flex-direction: column; gap: 8px; margin: 2px 0 12px; }
@@ -604,3 +609,95 @@ html[data-theme="dark"] .note-orange { background: rgba(224, 154, 98, .14); bord
 html[data-theme="dark"] .note-text { color: #ded8cc; }
 html[data-theme="dark"] .note-date { color: rgba(222, 216, 204, .6); }
 html[data-theme="dark"] .note-card { border-color: rgba(255, 255, 255, .12); }
+
+/* ===== 四象限小组件配套（2026-12-28）：时间行 / 快速记录面板 / 时间选择面板 / 象限外观编辑 =====
+ * 全部走公共变量，暗夜由 theme-dark.css 覆盖变量自动适配，不写死浅色值。 */
+/* 象限内时间行（标题下方小字；过期红/今天橙；重复事项自动续期不标红） */
+.q-time { display: block; font-size: 10.5px; color: var(--muted); line-height: 1.4; margin-top: 1px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.q-time.overdue { color: var(--due-overdue); }
+.q-time.today { color: var(--due-today); }
+/* 停用象限薄卡（页面隐藏内容，点击恢复启用） */
+.quad-cell.off { padding: 10px 12px; opacity: .68; cursor: pointer; }
+.qc-off-tag { float: right; font-size: 10px; color: var(--muted); border: 1px dashed var(--line); border-radius: 999px; padding: 1px 7px; }
+/* 象限外观编辑：色板 / 显示位置 / 启停 */
+.qc-colors { display: flex; gap: 8px; flex-wrap: wrap; }
+.qc-color { width: 40px; height: 34px; border-radius: 9px; border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; }
+.qc-color i { width: 18px; height: 18px; border-radius: 50%; display: inline-block; }
+.qc-color i.none { width: auto; height: auto; font-style: normal; font-size: 10px; color: var(--muted); }
+.qc-color.on { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; }
+.f-row2 { display: flex; gap: 12px; align-items: flex-start; }
+.f-row2 .f-field { flex: 1; }
+.f-switch { display: flex; align-items: center; gap: 7px; font-size: 12.5px; color: var(--ink-2); padding: 10px 0; white-space: nowrap; }
+.f-switch input { width: 17px; height: 17px; accent-color: var(--primary); }
+/* 条目编辑：时间/重复按钮 */
+.ei-time { text-align: left; font-size: 12.5px; color: var(--ink); border: 1px solid var(--line); background: var(--bg); width: 100%; }
+.ei-time.muted { color: var(--muted); font-weight: 400; }
+/* 快速记录面板 */
+.qa-inputrow { display: flex; gap: 8px; align-items: center; }
+.qa-inputrow .f-input { flex: 1; min-width: 0; }
+.qa-mic { width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line); background: var(--bg); font-size: 17px; flex: none; }
+.qa-entries { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 7px; margin: 10px 0 2px; }
+.qa-entries button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 9px 4px; border: 1px solid var(--line); border-radius: 11px; background: var(--bg); min-width: 0; }
+.qa-entries button span { font-size: 15px; line-height: 1; }
+.qa-entries button b { font-size: 10.5px; font-weight: 500; color: var(--ink-2); max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.qa-tip { font-size: 11px; color: var(--due-today); background: var(--bg); border: 1px dashed var(--line); border-radius: 9px; padding: 7px 10px; margin-top: 8px; line-height: 1.5; }
+.qa-foot { font-size: 10.5px; color: var(--muted); text-align: center; margin-top: 8px; line-height: 1.5; }
+/* 时间选择面板（2026-12-29 飞牛端样式重做：居中标题行 + 列表行 + 分段选择器） */
+.tp-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px; min-height: 30px; }
+.tp-head b { font-size: 16px; font-weight: 600; letter-spacing: 0.5px; }
+.tp-back { font-size: 13px; color: var(--primary); border: none; background: none; min-width: 56px; text-align: left; padding: 4px 0; }
+.tp-back.ph { visibility: hidden; }
+.tp-tip { font-size: 12px; color: var(--muted); line-height: 1.6; margin: 2px 0 12px; }
+.tp-seg { display: flex; gap: 4px; margin-bottom: 12px; background: var(--bg); border-radius: 999px; padding: 3px; }
+.tp-seg button { flex: 1; padding: 8px 0; font-size: 12.5px; border-radius: 999px; border: none; color: var(--ink-2); background: transparent; }
+.tp-seg button.on { background: var(--surface, #fff); color: var(--primary-deep); font-weight: 600; box-shadow: 0 1px 4px rgba(38, 68, 54, 0.14); }
+.tp-calhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+.tp-calhead b { font-size: 14px; }
+.tp-nav { width: 36px; height: 32px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: 15px; }
+.tp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.tp-weeks span { font-size: 10.5px; color: var(--muted); text-align: center; padding: 4px 0; }
+.tp-day { min-height: 42px; border-radius: 10px; border: none; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; padding: 1px 0; }
+.tp-day b { font-size: 13.5px; font-weight: 500; line-height: 1.15; }
+.tp-day i { font-style: normal; font-size: 8.5px; color: var(--muted); line-height: 1.2; max-width: 100%; overflow: hidden; white-space: nowrap; }
+.tp-day.today b { color: var(--due-today); }
+.tp-day.sel { background: var(--primary); border-radius: 12px; }
+.tp-day.sel b, .tp-day.sel i { color: #fff; }
+.tp-timerow { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-2); padding: 12px 2px; flex-wrap: wrap; }
+.tp-timerow .tp-tlabel { color: var(--ink); font-weight: 500; }
+.tp-timerow .tp-tsep { color: var(--muted); }
+.tp-timerow input[type="time"] { flex: 1; min-width: 88px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; background: var(--bg); color: var(--ink); font-size: 14px; }
+.tp-timerow.muted { color: var(--muted); background: var(--bg); border-radius: 10px; padding: 12px 12px; }
+/* 列表行：重复入口行 / 选择重复页条目（截图样式：主标题+小字+右箭头） */
+.tp-row {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 13px 2px; border: none; border-bottom: 1px solid var(--line);
+  background: none; text-align: left; font-family: inherit;
+}
+.tp-row:last-child, .tp-rowrep { border-bottom: none; }
+.tp-rowmain { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tp-rowmain b { font-size: 15px; font-weight: 500; color: var(--ink); }
+.tp-rowsub { font-size: 12px; color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tp-rowval { font-size: 13px; color: var(--ink-2); max-width: 46%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tp-rowval.muted { color: var(--muted); }
+.tp-arrow { font-size: 16px; color: var(--muted); flex: none; line-height: 1; }
+.tp-row.on .tp-rowmain b { color: var(--primary-deep); font-weight: 600; }
+.tp-check { font-size: 15px; color: var(--primary); flex: none; }
+.tp-replist { margin-top: 2px; }
+.tp-rowrep { border-top: 1px solid var(--line); margin-top: 4px; padding: 13px 2px; }
+/* 每周几多选 / 自定义重复 */
+.tp-wks { display: flex; gap: 6px; width: 100%; margin-top: 4px; }
+.tp-wk { flex: 1; padding: 10px 0; font-size: 13.5px; border-radius: 10px; border: 1px solid var(--line); color: var(--ink-2); background: var(--bg); font-family: inherit; }
+.tp-wk.on { border-color: var(--primary); background: var(--primary); color: #fff; font-weight: 600; }
+.tp-custom { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 2px 8px; font-size: 14px; color: var(--ink-2); }
+.tp-custom input[type="number"] { width: 60px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 6px; background: var(--bg); color: var(--ink); text-align: center; font-size: 14px; }
+.tp-custom select { flex: 1; min-width: 90px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 8px; background: var(--bg); color: var(--ink); font-size: 14px; }
+.tp-acts { display: flex; gap: 8px; margin-top: 14px; }
+.tp-acts .btn { flex: 1; padding: 11px 0; font-size: 14px; }
+.tp-acts .btn.block { flex: 1; }
+/* 系统字体放大时月历不撑破 */
+@media (max-width: 359px) {
+  .qa-entries { grid-template-columns: 1fr 1fr; }
+  .qa-entries button:nth-child(3) { display: none; } /* 窄屏收起象限入口，四象限列表仍在 */
+  .tp-day i { display: none; }
+  .tp-day { min-height: 34px; }
+}

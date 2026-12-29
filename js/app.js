@@ -1,7 +1,11 @@
 /* ===== 备忘待办 memo-todo · 页面交互 =====
  * 四个标签页：清单（分组清单勾选）/ 便签（自由卡片）/ 四象限（条目按象限聚合，待办/已完成双视图，
  *   「全部」视图象限内按角色分区小标题）/ 我的（同步说明与备份）。
- * 底部 FAB 随标签页切换动作：清单页=新建清单，便签页=新建便签，四象限/我的页隐藏。
+ * 四象限页（2026-12-28 桌面小组件配套改版）：条目行=圆形复选框+标题+时间行（时间点/时间段/
+ *   全天 + 重复规则，无时间不显示行）；行点击进详情编辑；象限标题/颜色/顺序/启停可自定义并同步。
+ * 快速记录面板：输入「把事情记录下来~」+ 角色/时间/象限入口 + 语音输入 + 四象限选择列表；
+ * 时间选择面板：月历（农历/节日懒加载 lunar.js）+ 时间点/时间段/全天 + 重复规则（含自定义）。
+ * 底部 FAB 随标签页切换动作：清单页=新建清单，便签页=新建便签，四象限页=快速记录，我的页隐藏。
  */
 (function () {
   'use strict';
@@ -11,13 +15,15 @@
 
   var state = { tab: 'lists', qLists: '', qNotes: '', roleLists: '', roleQuad: '', quadView: 'todo' }; // tab: lists | notes | quad | me；roleXxx：待办角色筛选（'' 全部 / '__none__' 未分配 / 角色ID）；quadView：四象限视图 todo | done
 
-  /* ---------- 四象限定义（0~3，与 store 的 item.q 对应；标题可自定义，见 store.quadTitle） ---------- */
+  /* ---------- 四象限定义（0~3，与 store 的 item.q 对应；标题/颜色/顺序/启停可自定义见 quadMetaSet） ---------- */
   var QUADS = [
-    { q: 0, name: '重要且紧急', icon: '🔥' },
-    { q: 1, name: '重要不紧急', icon: '⭐' },
-    { q: 2, name: '紧急不重要', icon: '⚡' },
-    { q: 3, name: '不紧急不重要', icon: '🍂' }
+    { q: 0, name: '重要且紧急', icon: '🔥', num: 'Ⅰ' },
+    { q: 1, name: '重要不紧急', icon: '⭐', num: 'Ⅱ' },
+    { q: 2, name: '紧急不重要', icon: '⚡', num: 'Ⅲ' },
+    { q: 3, name: '不紧急不重要', icon: '🍂', num: 'Ⅳ' }
   ];
+  // 象限标题色板（首位 '' = 主题默认色；与 Android 四色格底呼应）
+  var QUAD_COLORS = ['', '#E0604A', '#E0A34A', '#7AA2E8', '#3FAE78', '#9A6FE0', '#E06F9A'];
 
   /* ---------- 清单折叠（纯 UI 偏好，不同步） ---------- */
   var KEY_FOLD = 'mt_fold_v1';
@@ -95,6 +101,17 @@
     t.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1800);
+  }
+
+  /** 勾选统一入口：重复事项完成时提示下一次已生成（与小组件路径文案一致） */
+  function toggleItemHint(lid, iid) {
+    var lid0 = lid, it = null;
+    var list = S.list(lid0);
+    var rows = list && list.items || [];
+    for (var i = 0; i < rows.length; i++) if (rows[i].id === iid) { it = rows[i]; break; }
+    var hint = it && !it.done && it.rep;
+    S.itemToggle(lid0, iid);
+    if (hint) toast('已完成 ✔ 下一次已生成');
   }
 
   /* ---------- 弹层 / 确认框 ---------- */
@@ -265,6 +282,7 @@
    * 导致 chips 被压成一个网格单元、与象限卡片挤在一起错乱，此为布局修复关键。
    * 视图：todo（未完成，默认）/ done（已完成）；角色筛选 ''=全部（象限内按角色分区小标题）
    * / '__none__'=未分配 / 角色ID=该角色平铺。
+   * 象限按 quadTitles.sort 顺序渲染；停用（on=0）象限渲染为可点回启用的薄卡。
    */
   function renderQuad() {
     var rf = state.roleQuad;
@@ -277,15 +295,25 @@
     var agg = S.quadrantItems(rf, doneView);
     var groups = grouped ? S.quadrantGroups(rf, doneView) : null;
     var html = '';
-    QUADS.forEach(function (qd) {
-      var cellGroups = groups ? groups[qd.q] : [{ key: 'all', title: '', color: '', on: 1, items: agg[qd.q] }];
+    S.quadOrder().forEach(function (q) {
+      var qd = QUADS.filter(function (x) { return x.q === q; })[0];
+      var meta = S.quadTitles ? S.quadTitles['q' + q] : null;
+      var nameStyle = meta && meta.color ? ' style="color:' + esc(meta.color) + '"' : '';
+      var cellGroups = groups ? groups[q] : [{ key: 'all', title: '', color: '', on: 1, items: agg[q] }];
       var total = 0;
       cellGroups.forEach(function (g) { total += g.items.length; });
-      html += '<div class="quad-cell q' + qd.q + '">' +
-        '<div class="qc-head"><b>' + qd.icon + ' <span class="qc-name" data-q="' + qd.q + '" title="点击改名">' + esc(S.quadTitle(qd.q)) + '</span>' +
-        '<span class="qc-edit" data-q="' + qd.q + '">✎</span></b>' +
+      if (meta && !meta.on) { // 停用象限：薄卡占位，点击恢复启用
+        html += '<div class="quad-cell off q' + q + '" data-qon="' + q + '" title="点击启用">' +
+          '<div class="qc-head"><b>' + qd.num + ' ' + esc(S.quadTitle(q)) + '</b>' +
+          '<span class="qc-off-tag">已停用 · 点此启用</span></div></div>';
+        return;
+      }
+      html += '<div class="quad-cell q' + q + '">' +
+        '<div class="qc-head"><b>' + qd.num + ' <span class="qc-name" data-q="' + q + '" title="点击改名/换色"' + nameStyle + '>' + esc(S.quadTitle(q)) + '</span>' +
+        '<span class="qc-edit" data-q="' + q + '" title="标题/颜色/顺序">✎</span>' +
+        '<span class="qc-add" data-qadd="' + q + '" title="添加到本象限">＋</span></b>' +
         '<span class="qc-count">' + total + '</span></div><div class="qc-items">';
-      if (!total) html += '<div class="qc-empty">' + (doneView ? '无已完成' : '暂无') + '</div>';
+      if (!total) html += '<div class="qc-empty">' + (doneView ? '无已完成' : '暂无事项') + '</div>';
       cellGroups.forEach(function (g) {
         var open = grouped && g.title;
         if (open) {
@@ -302,26 +330,55 @@
     });
     $('quadWrap').innerHTML = html;
   }
-  // 四象限条目行：角色由「全部」视图的分区小标题或筛选 chips 表达，行内不再重复徽标
+  // 四象限条目行：圆形复选框 + 标题（单行省略）+ 时间行（单行省略；无时间不显示行；
+  // 角色由「全部」视图的分区小标题或筛选 chips 表达，行内不再重复徽标）
   function quadRowHtml(r, doneView) {
     var it = r.item;
+    var line = window.MT.fmtTimeLine ? MT.fmtTimeLine(it, S.todayStr()) : '';
+    var tCls = '';
+    if (line && !it.done) {
+      if (it.due && it.due < S.todayStr()) tCls = ' overdue'; // 过期未完成（重复事项会自动续期，不标红）
+      else if (it.due === S.todayStr()) tCls = ' today';
+    }
     return '<div class="q-row" data-lid="' + r.listId + '" data-iid="' + it.id + '">' +
       '<span class="td-check" data-act="qtoggle">' + (doneView && it.done ? '✓' : '') + '</span>' +
       '<span class="q-main"><span class="q-list">' + esc(r.listName) + '</span>' +
-      '<span class="q-text' + (it.done ? ' did' : '') + '">' + esc(it.text) + dueBadge(it.due) + '</span></span></div>';
+      '<span class="q-text' + (it.done ? ' did' : '') + '">' + esc(it.text) + '</span>' +
+      (line ? '<span class="q-time' + tCls + '">' + esc(line) + '</span>' : '') +
+      '</span></div>';
   }
 
-  /* ---------- 四象限标题编辑 ---------- */
+  /* ---------- 四象限标题/外观编辑（标题+颜色+显示顺序+启停，quadTitles 随同步走） ---------- */
   function sheetEditQuadTitle(q) {
     var def = QUADS.filter(function (x) { return x.q === q; })[0];
+    var meta = S.quadTitles ? S.quadTitles['q' + q] : {};
+    var colorHtml = QUAD_COLORS.map(function (c) {
+      var on = ((meta && meta.color) || '') === c;
+      return '<button type="button" data-qc="' + c + '" class="qc-color' + (on ? ' on' : '') + '">' +
+        (c ? '<i style="background:' + c + '"></i>' : '<i class="none">默认</i>') + '</button>';
+    }).join('');
+    var sortSel = [0, 1, 2, 3].map(function (i) {
+      return '<option value="' + i + '"' + ((meta && meta.sort) === i ? ' selected' : '') + '>第 ' + (i + 1) + ' 格</option>';
+    }).join('');
     openSheet(
-      '<div class="f-title">编辑象限标题</div>' +
-      '<div class="f-sub">默认「' + esc(def.name) + '」，最多 8 字；改完自动同步到其他设备</div>' +
-      '<div class="f-field"><input id="fQName" class="f-input" maxlength="8" value="' + esc(S.quadTitle(q)) + '"></div>' +
-      '<div class="f-acts2"><button id="fQReset" class="btn">恢复默认</button>' +
-      '<button id="fQDel" class="btn danger" style="display:none">删除</button></div>' +
+      '<div class="f-title">编辑象限 · ' + def.num + '</div>' +
+      '<div class="f-sub">默认「' + esc(def.name) + '」最多 8 字；标题/颜色/位置/启停改完自动同步到其他设备与桌面小组件</div>' +
+      '<div class="f-field"><input id="fQName" class="f-input" maxlength="8" value="' + esc(S.quadTitle(q)) + '" placeholder="' + esc(def.name) + '"></div>' +
+      '<div class="f-field"><label>标题颜色</label><div class="qc-colors">' + colorHtml + '</div></div>' +
+      '<div class="f-row2">' +
+      '<div class="f-field"><label>显示位置</label><select id="fQSort" class="f-input">' + sortSel + '</select></div>' +
+      '<label class="f-switch"><input id="fQOn" type="checkbox"' + (!meta || meta.on !== 0 ? ' checked' : '') + '><span>启用本象限</span></label>' +
+      '</div>' +
+      '<div class="f-acts2"><button id="fQReset" class="btn">恢复默认标题</button></div>' +
       '<button id="fSave" class="btn primary block f-submit">保存</button>'
     );
+    var pickedColor = (meta && meta.color) || '';
+    $('sheetBody').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-qc]');
+      if (!b) return;
+      pickedColor = b.dataset.qc;
+      $('sheetBody').querySelectorAll('[data-qc]').forEach(function (x) { x.classList.toggle('on', x === b); });
+    });
     $('fQName').focus();
     $('fQReset').addEventListener('click', function () {
       S.quadTitleSet(q, '');
@@ -330,8 +387,13 @@
     });
     $('fSave').addEventListener('click', function () {
       S.quadTitleSet(q, $('fQName').value.trim());
+      S.quadMetaSet(q, {
+        color: pickedColor,
+        sort: parseInt($('fQSort').value, 10) || 0,
+        on: $('fQOn').checked ? 1 : 0
+      });
       closeSheet();
-      toast('已保存标题');
+      toast('已保存，桌面小组件同步更新');
     });
   }
 
@@ -356,6 +418,7 @@
     var fab = $('fab');
     if (state.tab === 'lists') { fab.style.display = ''; fab.textContent = '＋ 清单'; }
     else if (state.tab === 'notes') { fab.style.display = ''; fab.textContent = '＋ 便签'; }
+    else if (state.tab === 'quad') { fab.style.display = ''; fab.textContent = '＋ 事项'; }
     else fab.style.display = 'none';
     if (state.tab === 'lists') renderLists();
     else if (state.tab === 'notes') renderNotes();
@@ -506,23 +569,485 @@
     $('fText').addEventListener('keydown', function (e) { if (e.key === 'Enter') save(); });
   }
 
+  /* ---------- 时间选择面板（快捷新增 / 条目编辑共用，2026-12-29 飞牛端样式重做） ----------
+   * cur = {tmode, due, st, et, rep}；onOk(result) 回写（result 全空 = 清除时间）；
+   * onBack 可选（返回上一页；缺省 = 不显示返回钮）。
+   * 页内三级导航（page）：main 时间设置 / rep 选择重复（截图样式列表）/ wk 每周几多选 /
+   *   custom 自定义重复编辑。重复核心 8 项映射数据模型：不重复''、每天 daily、
+   *   任意多天{week,1,wk[]}、每周 weekly、每周工作日{week,1,wk[1..5]}、每月 monthly、
+   *   每年 yearly、自定义{unit,n,wk}。
+   * 月历农历/节日：懒加载宿主 lunar.js（435KB 仅首次），独立运行无此文件静默降级。
+   */
+  var lastTimeRender = null; // lunar.js 就绪后重绘当前面板的入口（防重复加载用单例标记）
+  function ensureLunar() {
+    if (typeof Solar !== 'undefined' || ensureLunar.tried) return;
+    ensureLunar.tried = true;
+    var s = document.createElement('script');
+    s.src = '../../js/lib/lunar.js';
+    var done = function () { if (lastTimeRender) lastTimeRender(); };
+    s.onload = done;
+    s.onerror = done; // 独立运行 404：无农历，不提示
+    document.head.appendChild(s);
+  }
+  function lunarMini(y, m, d) { // 单日短文案：节日 > 节气 > 初一月份 > ''
+    if (typeof Solar === 'undefined') return '';
+    try {
+      var solar = Solar.fromYmd(y, m, d);
+      var lunar = solar.getLunar();
+      var names = solar.getFestivals().concat(lunar.getFestivals());
+      var t = names[0] || lunar.getJieQi() || '';
+      if (!t && lunar.getDayInChinese() === '初一') {
+        t = (lunar.getMonth() < 0 ? '闰' : '') + lunar.getMonthInChinese() + '月';
+      }
+      return t;
+    } catch (e) { return ''; }
+  }
+  var TP_WK_SHORT = ['日', '一', '二', '三', '四', '五', '六']; // 周几单字（任意多天/自定义共用）
+  function openTimePanel(cur, onOk, onBack) {
+    cur = cur || {};
+    var today = new Date();
+    var tp = {
+      tmode: ['point', 'range', 'allday'].indexOf(cur.tmode) >= 0 ? cur.tmode : 'point',
+      due: /^\d{4}-\d{2}-\d{2}$/.test(cur.due || '') ? cur.due : '',
+      st: cur.st || '', et: cur.et || '', rep: cur.rep || '',
+      y: today.getFullYear(), m: today.getMonth(),
+      wk: [], page: 'main' // wk：任意多天临时选择；page：main|rep|wk|custom
+    };
+    if (tp.due) { var p = tp.due.split('-'); tp.y = +p[0]; tp.m = +p[1] - 1; }
+    function pad(n) { n = String(n); return n.length < 2 ? '0' + n : n; }
+    function ymd(y, m, d) { return y + '-' + pad(m + 1) + '-' + pad(d); }
+    function repMode() {
+      if (!tp.rep) return '';
+      return typeof tp.rep === 'string' ? tp.rep : 'custom';
+    }
+    // 重复规则归类（选择重复页选中态/子页入口用）
+    function repKind() {
+      if (!tp.rep) return 'none';
+      if (tp.rep === 'daily') return 'daily';
+      if (tp.rep === 'weekly') return 'weekly';
+      if (tp.rep === 'monthly') return 'monthly';
+      if (tp.rep === 'yearly') return 'yearly';
+      if (tp.rep && typeof tp.rep === 'object' && tp.rep.unit === 'week' &&
+        (tp.rep.n || 1) === 1 && Array.isArray(tp.rep.wk) && tp.rep.wk.length) {
+        return tp.rep.wk.join(',') === '1,2,3,4,5' ? 'workday' : 'multi';
+      }
+      return 'custom';
+    }
+    // 锚定日：重复展示用基准日（优先已选日期，缺省今天）
+    function anchorDue() { return tp.due || ymd(today.getFullYear(), today.getMonth(), today.getDate()); }
+    // 重复规则短文案（主页面重复行右侧 + 各行小字共用）
+    function repShort(kind, bare) {
+      kind = kind || repKind();
+      var due = anchorDue();
+      switch (kind) {
+        case 'none': return '不重复';
+        case 'daily': return '每天';
+        case 'weekly': return '每周' + TP_WK_SHORT[new Date(due.replace(/-/g, '/')).getDay()];
+        case 'workday': return '周一到周五';
+        case 'monthly': return '每月' + parseInt(due.slice(8, 10), 10) + '日';
+        case 'yearly': return '每年' + parseInt(due.slice(5, 7), 10) + '月' + parseInt(due.slice(8, 10), 10) + '日';
+        case 'multi':
+          var wk = (tp.rep && typeof tp.rep === 'object' && Array.isArray(tp.rep.wk)) ? tp.rep.wk : tp.wk;
+          return (wk && wk.length) ? '每周' + wk.slice().sort(function (a, b) { return a - b; })
+            .map(function (w) { return TP_WK_SHORT[w]; }).join('、') : (bare ? '选择一周中的几天' : '');
+        case 'custom':
+          return (tp.rep && typeof tp.rep === 'object') ? MT.repText(tp.rep) : (bare ? '隔 N 天/周/月/年' : '');
+      }
+      return '';
+    }
+    // 换月/选日/切类型重绘前，把已输入但未提交的时间收进 tp，避免丢输入
+    function readInputs() {
+      var stEl = document.getElementById('tpSt');
+      if (stEl) tp.st = stEl.value || '';
+      var etEl = document.getElementById('tpEt');
+      if (etEl) tp.et = etEl.value || '';
+    }
+    function calHtml() {
+      var days = new Date(tp.y, tp.m + 1, 0).getDate();
+      var lead = new Date(tp.y, tp.m, 1).getDay();
+      var html = '<div class="tp-calhead">' +
+        '<button type="button" class="tp-nav" data-nav="-1">‹</button>' +
+        '<b>' + tp.y + ' 年 ' + (tp.m + 1) + ' 月</b>' +
+        '<button type="button" class="tp-nav" data-nav="1">›</button></div>' +
+        '<div class="tp-grid tp-weeks">' +
+        ['日', '一', '二', '三', '四', '五', '六'].map(function (w) { return '<span>' + w + '</span>'; }).join('') +
+        '</div><div class="tp-grid">';
+      for (var i = 0; i < lead; i++) html += '<span></span>';
+      for (var d = 1; d <= days; d++) {
+        var ds = ymd(tp.y, tp.m, d);
+        var lu = lunarMini(tp.y, tp.m + 1, d);
+        html += '<button type="button" data-day="' + ds + '" class="tp-day' +
+          (ds === tp.due ? ' sel' : '') + (ds === S.todayStr() ? ' today' : '') + '"><b>' + d + '</b>' +
+          (lu ? '<i>' + esc(lu) + '</i>' : '<i class="ph">&nbsp;</i>') + '</button>';
+      }
+      return html + '</div>';
+    }
+    function timeInputsHtml() {
+      if (tp.tmode === 'allday') return '<div class="tp-timerow muted">全天 · 不带具体时间</div>';
+      if (tp.tmode === 'range') {
+        return '<div class="tp-timerow"><span class="tp-tlabel">时间</span>' +
+          '<input type="time" id="tpSt" value="' + esc(tp.st) + '"><span class="tp-tsep">至</span>' +
+          '<input type="time" id="tpEt" value="' + esc(tp.et) + '"></div>';
+      }
+      return '<div class="tp-timerow"><span class="tp-tlabel">时间</span>' +
+        '<input type="time" id="tpSt" value="' + esc(tp.st) + '"></div>';
+    }
+    function headHtml(title) {
+      return '<div class="tp-head">' +
+        '<button type="button" id="tpBack" class="tp-back">‹ 返回</button>' +
+        '<b>' + title + '</b><span class="tp-back ph"></span></div>';
+    }
+    // 每周几多选 chips（wk 任意多天 / custom 按周共用；selDays=已选数组）
+    function wkChips(selDays) {
+      return '<div class="tp-wks">' + [0, 1, 2, 3, 4, 5, 6].map(function (w) {
+        var on = Array.isArray(selDays) && selDays.indexOf(w) >= 0;
+        return '<button type="button" data-wk="' + w + '" class="tp-wk' + (on ? ' on' : '') + '">' + TP_WK_SHORT[w] + '</button>';
+      }).join('') + '</div>';
+    }
+    function mainHtml() {
+      return headHtml('时间设置') +
+        '<div class="tp-seg">' +
+        [['point', '时间点'], ['range', '时间段'], ['allday', '全天']].map(function (o) {
+          return '<button type="button" data-tmode="' + o[0] + '" class="' + (tp.tmode === o[0] ? 'on' : '') + '">' + o[1] + '</button>';
+        }).join('') + '</div>' +
+        '<div class="tp-cal">' + calHtml() + '</div>' +
+        timeInputsHtml() +
+        '<button type="button" id="tpRepRow" class="tp-row tp-rowrep">' +
+        '<span class="tp-rowmain"><b>重复</b></span>' +
+        '<span class="tp-rowval' + (tp.rep ? '' : ' muted') + '">' + esc(tp.rep ? repShort() : '不重复') + '</span>' +
+        '<span class="tp-arrow">›</span></button>' +
+        '<div class="tp-acts"><button type="button" id="tpClear" class="btn">清除时间</button>' +
+        '<button type="button" id="tpOk" class="btn primary">确定</button></div>';
+    }
+    // 选择重复页（按飞牛端截图样式：标题+小字+箭头列表）
+    function repHtml() {
+      function row(kind, title, sub, act) {
+        var on = repKind() === kind;
+        return '<button type="button" class="tp-row' + (on ? ' on' : '') + '" data-repact="' + act + '">' +
+          '<span class="tp-rowmain"><b>' + title + '</b>' +
+          (sub ? '<span class="tp-rowsub">' + esc(sub) + '</span>' : '') + '</span>' +
+          (on ? '<span class="tp-check">✓</span>' : '') +
+          '<span class="tp-arrow">›</span></button>';
+      }
+      var due = anchorDue();
+      var wd = TP_WK_SHORT[new Date(due.replace(/-/g, '/')).getDay()];
+      var multiSub = (repKind() === 'multi' && tp.rep && Array.isArray(tp.rep.wk) && tp.rep.wk.length)
+        ? '每周' + tp.rep.wk.slice().sort(function (a, b) { return a - b; })
+          .map(function (w) { return TP_WK_SHORT[w]; }).join('、')
+        : '选择一周中的几天';
+      return headHtml('选择重复') + '<div class="tp-replist">' +
+        row('none', '不重复', '', 'none') +
+        row('daily', '每天', '', 'daily') +
+        row('multi', '任意多天', multiSub, 'wk') +
+        row('weekly', '每周', '每周' + wd, 'weekly') +
+        row('workday', '每周工作日', '周一到周五', 'workday') +
+        row('monthly', '每月', '每月' + parseInt(due.slice(8, 10), 10) + '日', 'monthly') +
+        row('yearly', '每年', '每年' + parseInt(due.slice(5, 7), 10) + '月' + parseInt(due.slice(8, 10), 10) + '日', 'yearly') +
+        row('custom', '自定义', repShort('custom', true), 'custom') +
+        '</div>';
+    }
+    // 任意多天：每周几多选（tp.wk 临时态，确定才写入 tp.rep）
+    function wkHtml() {
+      return headHtml('每周几') +
+        '<div class="tp-tip">选择一周中的几天，每周的这些天重复</div>' +
+        wkChips(tp.wk.length ? tp.wk : (tp.rep && tp.rep.wk) || []) +
+        '<div class="tp-acts"><button type="button" id="tpWkOk" class="btn primary block">确定</button></div>';
+    }
+    // 自定义重复：每 N 天/周/月/年（按周带星期多选）
+    function customHtml() {
+      var r = (tp.rep && typeof tp.rep === 'object') ? tp.rep : { unit: 'week', n: 1, wk: [new Date().getDay()] };
+      var unitSel = [['day', '天'], ['week', '周'], ['month', '月'], ['year', '年']].map(function (u) {
+        return '<option value="' + u[0] + '"' + ((r.unit || 'week') === u[0] ? ' selected' : '') + '>' + u[1] + '</option>';
+      }).join('');
+      return headHtml('自定义重复') +
+        '<div class="tp-tip">自定义间隔：每 N 天/周/月/年重复一次</div>' +
+        '<div class="tp-custom">每 <input type="number" id="tpN" min="1" max="30" value="' + (r.n || 1) + '">' +
+        '<select id="tpUnit">' + unitSel + '</select></div>' +
+        '<div id="tpCustomWk">' + ((r.unit || 'week') === 'week' ? wkChips(r.wk) : '') + '</div>' +
+        '<div class="tp-acts"><button type="button" id="tpCustomOk" class="btn primary block">确定</button></div>';
+    }
+    function paint() {
+      lastTimeRender = open;
+      var html;
+      if (tp.page === 'rep') html = repHtml();
+      else if (tp.page === 'wk') html = wkHtml();
+      else if (tp.page === 'custom') html = customHtml();
+      else html = mainHtml();
+      openSheet(html);
+      bindPage();
+    }
+    function bindPage() {
+      var body = $('sheetBody');
+      var back = document.getElementById('tpBack');
+      if (back) back.addEventListener('click', function () {
+        if (tp.page === 'main') { if (onBack) onBack(); }
+        else { tp.page = tp.page === 'rep' ? 'main' : 'rep'; paint(); }
+      });
+      if (tp.page === 'main') { bindMain(body); return; }
+      if (tp.page === 'rep') { bindRep(body); return; }
+      if (tp.page === 'wk') { bindWk(body); return; }
+      bindCustom(body);
+    }
+    function bindMain(body) {
+      body.querySelectorAll('[data-tmode]').forEach(function (b) {
+        b.addEventListener('click', function () { readInputs(); tp.tmode = b.dataset.tmode; paint(); });
+      });
+      body.querySelectorAll('[data-nav]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          readInputs();
+          tp.m += +b.dataset.nav;
+          if (tp.m < 0) { tp.m = 11; tp.y--; }
+          if (tp.m > 11) { tp.m = 0; tp.y++; }
+          paint();
+        });
+      });
+      body.querySelectorAll('[data-day]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          readInputs();
+          tp.due = tp.due === b.dataset.day ? '' : b.dataset.day;
+          paint();
+        });
+      });
+      document.getElementById('tpRepRow').addEventListener('click', function () { tp.page = 'rep'; paint(); });
+      $('tpClear').addEventListener('click', function () { onOk({ tmode: '', due: '', st: '', et: '', rep: '' }); });
+      $('tpOk').addEventListener('click', function () { onOk(collect()); });
+    }
+    function bindRep(body) {
+      body.querySelectorAll('[data-repact]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var act = b.dataset.repact;
+          if (act === 'wk') { // 任意多天：带出当前选择进多选页
+            tp.wk = (tp.rep && tp.rep.wk && tp.rep.wk.slice()) || [new Date().getDay()];
+            tp.page = 'wk';
+          } else if (act === 'custom') {
+            tp.page = 'custom';
+          } else if (act === 'workday') { // 工作日 = 每周1-5（对象规则）
+            tp.rep = { unit: 'week', n: 1, wk: [1, 2, 3, 4, 5] };
+          } else {
+            tp.rep = act === 'none' ? '' : act; // none/daily/weekly/monthly/yearly
+          }
+          paint();
+        });
+      });
+    }
+    function bindWk(body) {
+      body.querySelectorAll('[data-wk]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var w = +b.dataset.wk;
+          var i = tp.wk.indexOf(w);
+          if (i >= 0) {
+            if (tp.wk.length === 1) return; // 至少保留一天
+            tp.wk.splice(i, 1);
+            b.classList.remove('on');
+          } else {
+            tp.wk.push(w);
+            b.classList.add('on');
+          }
+        });
+      });
+      document.getElementById('tpWkOk').addEventListener('click', function () {
+        tp.rep = { unit: 'week', n: 1, wk: tp.wk.slice().sort(function (a, b) { return a - b; }) };
+        tp.page = 'main';
+        paint();
+      });
+    }
+    function bindCustom(body) {
+      var unitEl = document.getElementById('tpUnit');
+      unitEl.addEventListener('change', function () {
+        document.getElementById('tpCustomWk').innerHTML =
+          unitEl.value === 'week' ? wkChips([new Date().getDay()]) : '';
+      });
+      body.querySelectorAll('[data-wk]').forEach(function (b) {
+        b.addEventListener('click', function () { b.classList.toggle('on'); });
+      });
+      document.getElementById('tpCustomOk').addEventListener('click', function () {
+        var n = Math.min(30, Math.max(1, parseInt(document.getElementById('tpN').value, 10) || 1));
+        var c = { unit: unitEl.value, n: n };
+        if (c.unit === 'week') {
+          var wks = [];
+          $('sheetBody').querySelectorAll('[data-wk].on').forEach(function (b) { wks.push(+b.dataset.wk); });
+          c.wk = wks.length ? wks : [new Date().getDay()];
+        }
+        tp.rep = c;
+        tp.page = 'main';
+        paint();
+      });
+    }
+    function collect() {
+      var rep = repMode();
+      if (rep === 'custom') {
+        // 子页（wk/custom）确定时已写入对象规则；此处兜底旧结构
+        if (!(tp.rep && typeof tp.rep === 'object')) tp.rep = { unit: 'week', n: 1, wk: [new Date().getDay()] };
+      } else tp.rep = rep;
+      readInputs();
+      return {
+        tmode: tp.tmode, due: tp.due,
+        st: tp.tmode === 'allday' ? '' : (tp.st || ''),
+        et: tp.tmode === 'range' ? (tp.et || '') : '',
+        rep: tp.rep
+      };
+    }
+    function open() { tp.page = 'main'; paint(); }
+    open();
+    ensureLunar(); // 首次打开触发懒加载；脚本就绪后经 lastTimeRender 重绘补农历
+  }
+
+  /* ---------- 快速记录面板（四象限小组件「＋」/页面 FAB 共用，参考截图底部弹层） ----------
+   * 输入「把事情记录下来~」+ 角色/时间/象限入口 + 语音输入 + 四象限选择列表；
+   * 保存到第一个清单（无清单自动建「快捷添加」），时间/重复经时间选择面板设置。
+   */
+  function sheetAddQuadItem(q0) {
+    if (!S.lists.length) S.listAdd('快捷添加', '📋');
+    var lid = S.lists[0].id;
+    var qa = {
+      q: [0, 1, 2, 3].indexOf(q0) >= 0 ? q0 : 1,
+      roleId: '', time: null, page: 'main', text: ''
+    };
+    function roleName(id) {
+      var r = id ? S.role(id) : null;
+      return (r && !r.del) ? r.name : '未分配';
+    }
+    function quadBtns() {
+      return '<div class="quad-chips qa-quads">' + QUADS.map(function (qd) {
+        return '<button type="button" data-q="' + qd.q + '" class="qchip q' + qd.q + (qa.q === qd.q ? ' on' : '') + '">' +
+          qd.num + ' · ' + esc(S.quadTitle(qd.q)) + (qa.q === qd.q ? ' ✓' : '') + '</button>';
+      }).join('') + '</div>';
+    }
+    function entriesHtml() {
+      var line = qa.time && window.MT.fmtTimeLine ? MT.fmtTimeLine(qa.time, S.todayStr()) : '';
+      return '<div class="qa-entries">' +
+        '<button type="button" data-ent="role"><span>👤</span><b>' + esc(roleName(qa.roleId)) + '</b></button>' +
+        '<button type="button" data-ent="time"><span>🕐</span><b>' + (line ? esc(line) : '设置时间') + '</b></button>' +
+        '<button type="button" data-ent="quad"><span>🎯</span><b>' + esc(S.quadTitle(qa.q)) + '</b></button>' +
+        '</div>';
+    }
+    function mainHtml() {
+      var noRole = S.rolesActive(false).length === 0;
+      return '<div class="f-title">快速记录</div>' +
+        '<div class="qa-inputrow">' +
+        '<input id="qaText" class="f-input" maxlength="100" placeholder="把事情记录下来~" autocomplete="off" value="' + esc(qa.text) + '">' +
+        (window.webkitSpeechRecognition ? '<button type="button" id="qaMic" class="qa-mic" title="语音输入">🎤</button>' : '') +
+        '</div>' +
+        entriesHtml() +
+        '<div class="f-field"><label>四象限 · 重要程度</label>' + quadBtns() + '</div>' +
+        (noRole ? '<div class="qa-tip">还没有角色：可先存「未分配」，或到首页 → 设置 → 角色管理 新增</div>' : '') +
+        '<button id="qaSave" class="btn primary block f-submit">保存到「' + esc(S.list(lid).name) + '」</button>' +
+        '<div class="qa-foot">备注 / 换清单等在条目详情里补充；保存后立即同步桌面小组件</div>';
+    }
+    function saveItem() {
+      var t = qa.text.trim();
+      if (!t) { toast('先写下要做的事~'); return; }
+      S.itemAdd(lid, t, qa.q, qa.roleId);
+      if (qa.time) {
+        var l = S.list(lid);
+        if (l && l.items.length) S.itemSetTime(lid, l.items[l.items.length - 1].id, qa.time);
+      }
+      qa.text = '';
+      paint();
+      var input = document.getElementById('qaText');
+      if (input) input.focus();
+      toast('已添加到「' + S.quadTitle(qa.q) + '」');
+    }
+    function bindMain() {
+      var body = $('sheetBody');
+      var input = document.getElementById('qaText');
+      if (input) {
+        input.addEventListener('input', function () { qa.text = this.value; });
+        input.addEventListener('keydown', function (e) { if (e.key === 'Enter') saveItem(); });
+        input.focus();
+      }
+      body.querySelectorAll('[data-q]').forEach(function (b) {
+        b.addEventListener('click', function () { qa.q = +b.dataset.q; paint(); });
+      });
+      body.querySelectorAll('[data-ent]').forEach(function (b) {
+        b.addEventListener('click', function () { qa.page = b.dataset.ent; paint(); });
+      });
+      var mic = document.getElementById('qaMic');
+      if (mic) {
+        mic.addEventListener('click', function () {
+          try {
+            var rec = new webkitSpeechRecognition();
+            rec.lang = 'zh-CN';
+            rec.onresult = function (ev) {
+              var t = (ev.results[0] && ev.results[0][0] && ev.results[0][0].transcript) || '';
+              qa.text = (qa.text + t).slice(0, 100);
+              var el = document.getElementById('qaText');
+              if (el) el.value = qa.text;
+            };
+            rec.onerror = function () { toast('语音识别不可用，请手动输入'); };
+            rec.onend = function () { mic.textContent = '🎤'; };
+            mic.textContent = '🔴';
+            rec.start();
+          } catch (e) { toast('语音识别不可用，请手动输入'); }
+        });
+      }
+      $('qaSave').addEventListener('click', saveItem);
+    }
+    function paint() {
+      if (qa.page === 'role') {
+        openSheet('<div class="tp-head"><button type="button" id="qaBack" class="tp-back">‹ 返回</button><b>选择角色</b><span class="tp-back ph"></span></div>' +
+          rolePickHtml(qa.roleId) +
+          (S.rolesActive(false).length ? '' : '<div class="qa-tip">角色在首页 → 设置 → 角色管理 中统一维护</div>'));
+        $('qaBack').addEventListener('click', function () { qa.page = 'main'; paint(); });
+        $('sheetBody').querySelectorAll('[data-rid]').forEach(function (b) {
+          b.addEventListener('click', function () { qa.roleId = b.dataset.rid; qa.page = 'main'; paint(); });
+        });
+      } else if (qa.page === 'quad') {
+        openSheet('<div class="tp-head"><button type="button" id="qaBack" class="tp-back">‹ 返回</button><b>选择象限</b><span class="tp-back ph"></span></div>' +
+          '<div class="quad-menu">' + QUADS.map(function (qd) {
+            return '<button type="button" data-q="' + qd.q + '" class="qm-btn q' + qd.q + (qa.q === qd.q ? ' cur' : '') + '">' +
+              qd.num + ' ' + esc(S.quadTitle(qd.q)) + (qa.q === qd.q ? ' · 当前' : '') + '</button>';
+          }).join('') + '</div>');
+        $('qaBack').addEventListener('click', function () { qa.page = 'main'; paint(); });
+        $('sheetBody').querySelectorAll('[data-q]').forEach(function (b) {
+          b.addEventListener('click', function () { qa.q = +b.dataset.q; qa.page = 'main'; paint(); });
+        });
+      } else if (qa.page === 'time') {
+        openTimePanel(qa.time || {}, function (t) {
+          qa.time = (t.tmode || t.due || t.rep) ? t : null;
+          qa.page = 'main';
+          paint();
+        }, function () { qa.page = 'main'; paint(); });
+      } else {
+        openSheet(mainHtml());
+        bindMain();
+      }
+    }
+    paint();
+  }
+
   function sheetEditItem(lid, iid) {
     var l = S.list(lid);
     var it = null;
     if (l) l.items.forEach(function (x) { if (x.id === iid) it = x; });
     if (!it) return;
     var curQ = [0, 1, 2, 3].indexOf(it.q) >= 0 ? it.q : 1;
+    var line = window.MT.fmtTimeLine ? MT.fmtTimeLine(it, S.todayStr()) : '';
     openSheet(
       '<div class="f-title">编辑条目</div>' +
       '<div class="f-field"><input id="fText" class="f-input" maxlength="100" value="' + esc(it.text) + '"></div>' +
+      '<div class="f-field"><label>时间 / 重复</label>' +
+      '<button type="button" id="eiTime" class="btn block ei-time' + (line ? '' : ' muted') + '">' +
+      (line ? esc(line) : '未设置 · 点击设置') + '</button></div>' +
       '<div class="f-field"><label>象限</label>' + quadChips(curQ) + '</div>' +
       '<div class="f-field"><label>角色</label>' + rolePickHtml(it.roleId) + '</div>' +
-      '<div class="f-field"><label>截止日期</label><input type="date" id="ei_due" class="f-input" value="' + esc(it.due || '') + '"></div>' +
       '<div class="f-acts2"><button id="fToggle" class="btn">' + (it.done ? '标为未完成' : '标为已完成') + '</button>' +
       '<button id="fDel" class="btn danger">删除</button></div>' +
       '<button id="fSave" class="btn primary block f-submit">保存</button>'
     );
     var picked = curQ, pickedRole = it.roleId || '';
+    function reOpen() { sheetEditItem(lid, iid); } // 时间面板返回/确定后重读条目重绘
+    $('eiTime').addEventListener('click', function () {
+      openTimePanel(
+        { tmode: it.tmode, due: it.due, st: it.st, et: it.et, rep: it.rep },
+        function (t) {
+          S.itemSetTime(lid, iid, (t.tmode || t.due || t.rep) ? t : null);
+          reOpen();
+          toast('时间已更新');
+        },
+        reOpen
+      );
+    });
     $('sheetBody').addEventListener('click', function (e) {
       var b = e.target.closest('[data-q]');
       if (b) {
@@ -542,43 +1067,12 @@
       S.itemUpdate(lid, iid, t);
       if (picked !== curQ) S.itemSetQuadrant(lid, iid, picked);
       if (pickedRole !== (it.roleId || '')) S.itemSetRole(lid, iid, pickedRole);
-      var newDue = $('ei_due').value || '';
-      if (newDue !== (it.due || '')) S.itemSetDue(lid, iid, newDue); // 留空 = 清除截止日
       closeSheet();
       toast('已保存');
     });
     $('fToggle').addEventListener('click', function () {
-      S.itemToggle(lid, iid);
+      toggleItemHint(lid, iid);
       closeSheet();
-    });
-    $('fDel').addEventListener('click', function () {
-      S.itemRemove(lid, iid);
-      closeSheet();
-      toast('已删除');
-    });
-  }
-
-  /* ---------- 四象限：条目菜单（移动象限 / 删除） ---------- */
-  function sheetQuadMenu(lid, iid) {
-    var l = S.list(lid);
-    var it = null;
-    if (l) l.items.forEach(function (x) { if (x.id === iid) it = x; });
-    if (!it) return;
-    var curQ = [0, 1, 2, 3].indexOf(it.q) >= 0 ? it.q : 1;
-    var html = '<div class="f-title">移动到象限</div>' +
-      '<div class="f-sub">' + esc(it.text) + '</div><div class="quad-menu">';
-    QUADS.forEach(function (qd) {
-      html += '<button type="button" data-q="' + qd.q + '" class="qm-btn q' + qd.q + (qd.q === curQ ? ' cur' : '') + '">' +
-        qd.icon + ' ' + esc(S.quadTitle(qd.q)) + (qd.q === curQ ? ' · 当前' : '') + '</button>';
-    });
-    html += '</div><button id="fDel" class="btn danger block f-submit">删除条目</button>';
-    openSheet(html);
-    $('sheetBody').addEventListener('click', function (e) {
-      var b = e.target.closest('[data-q]');
-      if (!b) return;
-      S.itemSetQuadrant(lid, iid, +b.dataset.q);
-      closeSheet();
-      toast('已移至' + S.quadTitle(+b.dataset.q));
     });
     $('fDel').addEventListener('click', function () {
       S.itemRemove(lid, iid);
@@ -652,140 +1146,27 @@
     });
   }
 
-  /* ---------- 角色管理 ---------- */
+  /* ---------- 角色（全局角色体系，2026-12-28 起） ---------- */
+  // 角色已上提全局（首页 → 设置 → 角色管理）；模块内只读查看，新增/改名/停用/删除/排序
+  // 统一在首页设置维护，改名后条目快照由 store 的 XJRoles 订阅自动刷新。
   function sheetRoles() {
     var roles = S.rolesActive(true);
-    var html = '<div class="f-title">待办角色</div>' +
-      '<div class="f-sub">给家庭成员分配待办：爸爸/妈妈/孩子…可排序、停用；删除后旧条目保留原角色名称</div>' +
+    var html = '<div class="f-title">待办角色（全局成员）</div>' +
+      '<div class="f-sub">角色已升级为全局统一管理：在<b>首页 → 设置 → 角色管理</b>中新增、改名、停用与删除，所有模块同步生效。</div>' +
       '<div class="role-list">';
-    if (!roles.length) html += '<div class="role-empty">还没有角色，点下方「新增角色」</div>';
-    roles.forEach(function (r, i) {
+    if (!roles.length) html += '<div class="role-empty">还没有角色，去首页设置的「角色管理」添加</div>';
+    roles.forEach(function (r) {
       var n = S.itemCountByRole(r.id);
       html += '<div class="role-row" data-rid="' + r.id + '">' +
         '<i class="rp-dot" style="background:' + r.color + '"></i>' +
         '<span class="rr-main"><b>' + esc(r.name) + '</b>' +
         '<i>' + n + ' 条待办' + (r.on ? '' : ' · 已停用') + '</i></span>' +
-        '<span class="rr-acts">' +
-        '<button type="button" data-act="up"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
-        '<button type="button" data-act="down"' + (i === roles.length - 1 ? ' disabled' : '') + '>↓</button>' +
-        '<button type="button" data-act="on">' + (r.on ? '停用' : '启用') + '</button>' +
-        '<button type="button" data-act="edit">改</button>' +
-        '<button type="button" data-act="del" class="danger">删</button>' +
-        '</span></div>';
-    });
-    html += '</div><button id="fAddRole" class="btn primary block f-submit">＋ 新增角色</button>';
-    openSheet(html);
-    $('sheetBody').addEventListener('click', function (e) {
-      if (e.target.closest('#fAddRole')) { sheetRoleEdit(null); return; }
-      var b = e.target.closest('[data-act]');
-      if (!b) return;
-      var row = b.closest('.role-row');
-      if (!row) return;
-      var rid = row.dataset.rid;
-      var r = S.role(rid);
-      if (!r || r.del) return;
-      var act = b.dataset.act;
-      if (act === 'up') { S.roleMove(rid, -1); sheetRoles(); }
-      else if (act === 'down') { S.roleMove(rid, 1); sheetRoles(); }
-      else if (act === 'on') { S.roleUpdate(rid, { on: !r.on }); sheetRoles(); }
-      else if (act === 'edit') sheetRoleEdit(rid);
-      else if (act === 'del') sheetRoleDel(rid);
-    });
-  }
-
-  /* 删除角色：有关联待办时四选（保留原角色名称 / 迁移到其他角色 / 转为未分配 / 取消删除）；
-   * 无关联待办时仅「确认删除 / 取消」。保留原名 = 条目保留 roleId+roleName 快照（roleRemove 逻辑删除墓碑），
-   * 迁移/转未分配 = 先 roleTransfer 批量改挂条目再 roleRemove。 */
-  function sheetRoleDel(rid) {
-    var r = S.role(rid);
-    if (!r || r.del) return;
-    var n = S.itemCountByRole(rid);
-    var others = S.rolesActive(true).filter(function (x) { return x.id !== rid; });
-    var html = '<div class="f-title">删除角色「' + esc(r.name) + '」</div>' +
-      '<div class="f-sub">' + (n
-        ? '该角色下有 ' + n + ' 条待办，请选择处理方式（结果同步到其他设备）'
-        : '该角色下没有待办，删除后同步到其他设备') + '</div>';
-    if (n) {
-      html += '<div class="del-opts">' +
-        '<button type="button" class="btn block" data-delact="keep">保留原角色名称<span class="do-sub">待办保留为文字标签，不再随角色变化</span></button>' +
-        '<button type="button" class="btn block" data-delact="move"' + (others.length ? '' : ' disabled') + '>迁移到其他角色<span class="do-sub">' + (others.length ? '把待办转挂到另一个角色' : '没有其他可用角色') + '</span></button>' +
-        '<button type="button" class="btn block" data-delact="none">转为未分配<span class="do-sub">待办清除角色标记，归入「未分配」</span></button>' +
         '</div>';
-    } else {
-      html += '<div class="del-opts"><button type="button" class="btn block danger" data-delact="keep">确认删除<span class="do-sub">不涉及任何待办</span></button></div>';
-    }
-    html += '<button id="fCancelDel" class="btn block">取消删除</button>';
+    });
+    html += '</div><button id="fCloseRoles" class="btn block">关闭</button>';
     openSheet(html);
     $('sheetBody').addEventListener('click', function (e) {
-      if (e.target.closest('#fCancelDel')) { closeSheet(); return; }
-      var b = e.target.closest('[data-delact]');
-      if (!b || b.disabled) return;
-      var act = b.dataset.delact;
-      if (act === 'keep') {
-        S.roleRemove(rid); // 逻辑删除，条目快照原样保留
-        closeSheet();
-        toast('已删除，待办保留原角色名称');
-      } else if (act === 'none') {
-        S.roleTransfer(rid, '');
-        S.roleRemove(rid);
-        closeSheet();
-        toast('已删除，待办转为未分配');
-      } else if (act === 'move') {
-        sheetRoleDelTarget(rid, others);
-      }
-    });
-  }
-  // 「迁移到其他角色」二级选择：选目标角色 → 迁移条目 → 删除角色
-  function sheetRoleDelTarget(rid, others) {
-    var r = S.role(rid);
-    if (!r || r.del) return;
-    var html = '<div class="f-title">迁移到其他角色</div>' +
-      '<div class="f-sub">「' + esc(r.name) + '」的全部待办将转挂到所选角色，然后删除该角色</div><div class="quad-chips role-pick">';
-    others.forEach(function (o) {
-      html += '<button type="button" data-rid="' + o.id + '" class="qchip"><i class="rp-dot" style="background:' + o.color + '"></i>' + esc(o.name) + '</button>';
-    });
-    html += '</div><button id="fBackDel" class="btn block">返回</button>';
-    openSheet(html);
-    $('sheetBody').addEventListener('click', function (e) {
-      if (e.target.closest('#fBackDel')) { sheetRoleDel(rid); return; }
-      var b = e.target.closest('[data-rid]');
-      if (!b) return;
-      S.roleTransfer(rid, b.dataset.rid);
-      S.roleRemove(rid);
-      closeSheet();
-      toast('已迁移待办并删除角色');
-    });
-  }
-
-  function sheetRoleEdit(rid) {
-    var r = rid ? S.role(rid) : null;
-    var sel = r ? r.color : S.ROLE_COLORS[0];
-    var chips = '<div class="color-chips">';
-    S.ROLE_COLORS.forEach(function (c) {
-      chips += '<button type="button" data-rcolor="' + c + '" class="swatch' + (c === sel ? ' on' : '') + '" style="background:' + c + '"></button>';
-    });
-    chips += '</div>';
-    openSheet(
-      '<div class="f-title">' + (r ? '编辑角色' : '新增角色') + '</div>' +
-      '<div class="f-field"><label>名称</label><input id="fRName" class="f-input" maxlength="10" placeholder="如：爸爸 / 妈妈 / 孩子" value="' + (r ? esc(r.name) : '') + '"></div>' +
-      '<div class="f-field"><label>颜色</label>' + chips + '</div>' +
-      '<button id="fSave" class="btn primary block f-submit">保存</button>'
-    );
-    var picked = sel;
-    $('sheetBody').addEventListener('click', function (e) {
-      var b = e.target.closest('[data-rcolor]');
-      if (!b) return;
-      picked = b.dataset.rcolor;
-      $('sheetBody').querySelectorAll('[data-rcolor]').forEach(function (x) { x.classList.toggle('on', x === b); });
-    });
-    $('fRName').focus();
-    $('fSave').addEventListener('click', function () {
-      var name = $('fRName').value.trim();
-      if (!name) { toast('请输入角色名称'); return; }
-      if (r) S.roleUpdate(rid, { name: name, color: picked });
-      else S.roleAdd(name, picked);
-      sheetRoles();
-      toast('已保存');
+      if (e.target.closest('#fCloseRoles')) closeSheet();
     });
   }
 
@@ -860,6 +1241,7 @@
     $('fab').addEventListener('click', function () {
       if (state.tab === 'lists') sheetNewList();
       else if (state.tab === 'notes') sheetNewNote();
+      else if (state.tab === 'quad') sheetAddQuadItem(1); // 默认预选「重要不紧急」，可在表单里换象限
     });
 
     $('btnHome').addEventListener('click', function () {
@@ -876,7 +1258,7 @@
       var a = act.dataset.act;
       if (a === 'toggle') {
         var row = act.closest('.td-row');
-        S.itemToggle(lid, row.dataset.iid);
+        toggleItemHint(lid, row.dataset.iid);
       } else if (a === 'addItem') {
         sheetAddItem(lid);
       } else if (a === 'head') {
@@ -915,14 +1297,19 @@
       if (card) sheetEditNote(card.dataset.nid);
     });
 
-    // 四象限页：点标题改名；点圆圈完成，点条目弹菜单
+    // 四象限页：点标题/✎ 编辑（名称/颜色/位置/启停）；点 ＋ 快捷新增；停用象限点击恢复；
+    // 条目点圆圈仅切换完成（不触发跳转），点标题/时间行进详情编辑（需求七）
     $('quadWrap').addEventListener('click', function (e) {
       var t = e.target.closest('.qc-name,.qc-edit');
       if (t) { sheetEditQuadTitle(+t.dataset.q); return; }
+      var qa = e.target.closest('.qc-add');
+      if (qa) { sheetAddQuadItem(+qa.dataset.qadd); return; }
+      var on = e.target.closest('[data-qon]');
+      if (on) { S.quadMetaSet(+on.dataset.qon, { on: 1 }); toast('象限已启用'); return; }
       var row = e.target.closest('.q-row');
       if (!row) return;
-      if (e.target.closest('[data-act="qtoggle"]')) S.itemToggle(row.dataset.lid, row.dataset.iid);
-      else sheetQuadMenu(row.dataset.lid, row.dataset.iid);
+      if (e.target.closest('[data-act="qtoggle"]')) toggleItemHint(row.dataset.lid, row.dataset.iid);
+      else sheetEditItem(row.dataset.lid, row.dataset.iid);
     });
 
     // 我的页
@@ -971,6 +1358,20 @@
     render();
     if (jumpItem) setTimeout(function () { sheetEditItem(jumpList, jumpItem); }, 350); // 延时 350ms 等首屏渲染稳定
     S.onChange = render;
+    S.onQuota = function () { toast('存储空间不足，最新修改可能未保存'); }; // 写入失败提示（需求四.5）
+    // 供小组件桥（widget-bridge.js）复用的页面能力：快捷新增 / 条目详情 / 切四象限页
+    window.MT.ui = {
+      quickAddQuad: sheetAddQuadItem,
+      editItem: function (tid) {
+        var loc = null;
+        S.lists.forEach(function (l) {
+          l.items.forEach(function (x) { if (x.id === tid) loc = { lid: l.id, iid: x.id }; });
+        });
+        if (loc) sheetEditItem(loc.lid, loc.iid);
+        else toast('该待办不存在或已删除');
+      },
+      openQuad: function () { state.tab = 'quad'; render(); }
+    };
     if (window.XJSync) {
       window.XJSync.onChange = render;
       window.XJSync.init();

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>备忘待办</title>
-<link rel="stylesheet" href="css/style.css?v=20261227b">
+<link rel="stylesheet" href="css/style.css?v=20261229a">
 <!-- 暗夜模式：主题初始化与暗色样式（宿主提供，独立运行 404 忽略） -->
 <script src="../../js/theme.js"></script>
 <link rel="stylesheet" href="../../css/theme-dark.css?v=1.0.1">
@@ -55,7 +55,7 @@
           <button type="button" data-qv="todo" class="on">待办</button>
           <button type="button" data-qv="done">已完成</button>
         </div>
-        <div class="quad-tip">点圆圈完成/取消 · 点条目移象限 · 点标题改名</div>
+        <div class="quad-tip">点圆圈完成/取消 · 点条目编辑详情 · 点标题改名换色</div>
       </div>
       <div id="quadRoleBar"></div>
       <div class="quad-grid" id="quadWrap"></div>
@@ -72,14 +72,14 @@
             <span class="mi-sub" style="display:block">数据中心：<span id="meServer">—</span>（在主页⚙设置）</span>
           </span>
         </div>
-        <div class="me-about">分区：<b>todo.lists</b>（清单+条目）/ <b>todo.notes</b>（便签）/ <b>todo.meta</b>（象限标题）/ <b>todo.roles</b>（角色）。<br>
-        多端各加清单/便签/角色会自动合并保留；同一清单两端各加条目也会合并（同 id 条目本地优先）。</div>
+        <div class="me-about">分区：<b>todo.lists</b>（清单+条目）/ <b>todo.notes</b>（便签）/ <b>todo.meta</b>（象限标题）。<br>
+        角色 2026-12-28 起上提全局（<b>sys.roles</b>，在主页⚙设置管理）；多端各加清单/便签会自动合并保留；同一清单两端各加条目也会合并（同 id 条目本地优先）。</div>
       </div>
       <div class="me-card">
-        <div class="mc-head">待办角色</div>
+        <div class="mc-head">待办角色（全局成员）</div>
         <div class="me-item" id="opRoles">
           <span class="mi-icon">👥</span>
-          <span class="mi-main">管理角色<span class="mi-sub" style="display:block">新增/编辑/删除/排序/停用，分配给家庭成员</span></span>
+          <span class="mi-main">查看当前角色<span class="mi-sub" style="display:block">角色已升级为全局：主页 → 设置 → 角色管理 中维护，全模块同步生效</span></span>
           <span class="mi-arrow">›</span>
         </div>
       </div>
@@ -159,11 +159,12 @@
 
 <!-- 宿主环境（小家庭加载时存在；独立运行时 404 忽略） -->
 <script src="../../js/host.js?v=2.0.0"></script>
-<script src="../../js/sync.js?v=1.5.0"></script>
+<script src="../../js/sync.js?v=1.6.0"></script>
+<script src="../../js/roles.js?v=1.0.0"></script>
 <!-- 桌面小组件数据聚合（宿主提供，独立运行 404 忽略） -->
 <script src="../../js/widget-data.js?v=1.0.0"></script>
-<script src="js/store.js?v=20261227d"></script>
-<script src="js/app.js?v=20261227d"></script>
-<script src="js/widget-bridge.js?v=20261227"></script>
+<script src="js/store.js?v=20261229a"></script>
+<script src="js/app.js?v=20261229a"></script>
+<script src="js/widget-bridge.js?v=20261228b"></script>
 </body>
 </html>
