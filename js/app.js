@@ -95,12 +95,12 @@
   }
 
   var toastTimer = null;
-  function toast(msg) {
+  function toast(msg, ms) {
     var t = $('toast');
     t.textContent = msg;
     t.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 1800);
+    toastTimer = setTimeout(function () { t.classList.remove('show'); }, ms || 1800);
   }
 
   /** 勾选统一入口：重复事项完成时提示下一次已生成（与小组件路径文案一致） */
@@ -572,8 +572,8 @@
   /* ---------- 时间选择面板（快捷新增 / 条目编辑共用，2026-12-29 飞牛端样式重做） ----------
    * cur = {tmode, due, st, et, rep}；onOk(result) 回写（result 全空 = 清除时间）；
    * onBack 可选（返回上一页；缺省 = 不显示返回钮）。
-   * 页内三级导航（page）：main 时间设置 / rep 选择重复（截图样式列表）/ wk 每周几多选 /
-   *   custom 自定义重复编辑。重复核心 8 项映射数据模型：不重复''、每天 daily、
+   * 页内导航（page）：main 时间设置 / rep 选择重复（截图样式列表）/ wk 每周几多选 /
+   *   custom 自定义重复编辑 / remind 提醒设置（开关+最多3个提醒 chips）。重复核心 8 项映射数据模型：不重复''、每天 daily、
    *   任意多天{week,1,wk[]}、每周 weekly、每周工作日{week,1,wk[1..5]}、每月 monthly、
    *   每年 yearly、自定义{unit,n,wk}。
    * 月历农历/节日：懒加载宿主 lunar.js（435KB 仅首次），独立运行无此文件静默降级。
@@ -610,8 +610,9 @@
       tmode: ['point', 'range', 'allday'].indexOf(cur.tmode) >= 0 ? cur.tmode : 'point',
       due: /^\d{4}-\d{2}-\d{2}$/.test(cur.due || '') ? cur.due : '',
       st: cur.st || '', et: cur.et || '', rep: cur.rep || '',
+      remind: Array.isArray(cur.remind) ? cur.remind.slice() : [],
       y: today.getFullYear(), m: today.getMonth(),
-      wk: [], page: 'main' // wk：任意多天临时选择；page：main|rep|wk|custom
+      wk: [], page: 'main' // wk：任意多天临时选择；page：main|rep|wk|custom|remind
     };
     if (tp.due) { var p = tp.due.split('-'); tp.y = +p[0]; tp.m = +p[1] - 1; }
     function pad(n) { n = String(n); return n.length < 2 ? '0' + n : n; }
@@ -666,9 +667,11 @@
       var days = new Date(tp.y, tp.m + 1, 0).getDate();
       var lead = new Date(tp.y, tp.m, 1).getDay();
       var html = '<div class="tp-calhead">' +
-        '<button type="button" class="tp-nav" data-nav="-1">‹</button>' +
+        '<span class="tp-navgrp"><button type="button" class="tp-nav" data-nav="-12" title="上一年">«</button>' +
+        '<button type="button" class="tp-nav" data-nav="-1" title="上一月">‹</button></span>' +
         '<b>' + tp.y + ' 年 ' + (tp.m + 1) + ' 月</b>' +
-        '<button type="button" class="tp-nav" data-nav="1">›</button></div>' +
+        '<span class="tp-navgrp"><button type="button" class="tp-nav" data-nav="1" title="下一月">›</button>' +
+        '<button type="button" class="tp-nav" data-nav="12" title="下一年">»</button></span></div>' +
         '<div class="tp-grid tp-weeks">' +
         ['日', '一', '二', '三', '四', '五', '六'].map(function (w) { return '<span>' + w + '</span>'; }).join('') +
         '</div><div class="tp-grid">';
@@ -715,6 +718,11 @@
         '<button type="button" id="tpRepRow" class="tp-row tp-rowrep">' +
         '<span class="tp-rowmain"><b>重复</b></span>' +
         '<span class="tp-rowval' + (tp.rep ? '' : ' muted') + '">' + esc(tp.rep ? repShort() : '不重复') + '</span>' +
+        '<span class="tp-arrow">›</span></button>' +
+        '<button type="button" id="tpRemindRow" class="tp-row">' +
+        '<span class="tp-rowmain"><b>提醒</b></span>' +
+        '<span class="tp-rowval' + (tp.remind.length ? '' : ' muted') + '">' +
+        (tp.remind.length ? esc(tp.remind.map(MT.remindLabel).join('、')) : '不提醒') + '</span>' +
         '<span class="tp-arrow">›</span></button>' +
         '<div class="tp-acts"><button type="button" id="tpClear" class="btn">清除时间</button>' +
         '<button type="button" id="tpOk" class="btn primary">确定</button></div>';
@@ -766,12 +774,57 @@
         '<div id="tpCustomWk">' + ((r.unit || 'week') === 'week' ? wkChips(r.wk) : '') + '</div>' +
         '<div class="tp-acts"><button type="button" id="tpCustomOk" class="btn primary block">确定</button></div>';
     }
+    // 提醒设置页（按飞牛端截图：是否提醒开关 + 最多 3 个提醒 chips + 取消/保存；
+    // rwc = 提醒页工作副本 {on, list}，保存写回 tp.remind，取消/返回丢弃。
+    // 开关与选择独立：关 = chips 置灰；开 = 可多选（点灰 chip 直接开启并选中），
+    // 空选保存 = 不提醒。上限 3 个，超出 toast 拒绝。
+    var rwc = null;
+    function remindHtml() {
+      if (!rwc) rwc = { on: tp.remind.length > 0, list: tp.remind.slice() };
+      return headHtml('提醒') +
+        '<div class="tp-tip">到点通过系统通知提醒；最多可设置 3 个提醒</div>' +
+        '<div class="tp-row" data-rmt="toggle">' +
+        '<span class="tp-rowmain"><b>是否提醒</b></span>' +
+        '<span class="tp-switch' + (rwc.on ? ' on' : '') + '"><i></i></span></div>' +
+        '<div class="tp-chips">' + MT.REMIND_LEADS.map(function (lead) {
+          return '<button type="button" data-rmlead="' + lead + '" class="tp-chip' +
+            (rwc.list.indexOf(lead) >= 0 ? ' on' : '') + (rwc.on ? '' : ' off') + '">' +
+            MT.remindLabel(lead) + '</button>';
+        }).join('') + '</div>' +
+        '<div class="tp-acts"><button type="button" id="tpRmCancel" class="btn">取消</button>' +
+        '<button type="button" id="tpRmOk" class="btn primary">保存</button></div>';
+    }
+    function bindRemind(body) {
+      body.querySelector('[data-rmt="toggle"]').addEventListener('click', function () {
+        rwc.on = !rwc.on;
+        paint();
+      });
+      body.querySelectorAll('[data-rmlead]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var lead = +b.dataset.rmlead;
+          if (!rwc.on) { rwc.on = true; rwc.list = [lead]; paint(); return; } // 关着点 chip = 开启并选中
+          var i = rwc.list.indexOf(lead);
+          if (i >= 0) rwc.list.splice(i, 1);
+          else if (rwc.list.length >= 3) { toast('最多可设置 3 个提醒'); return; }
+          else rwc.list.push(lead);
+          paint();
+        });
+      });
+      document.getElementById('tpRmCancel').addEventListener('click', function () {
+        rwc = null; tp.page = 'main'; paint();
+      });
+      document.getElementById('tpRmOk').addEventListener('click', function () {
+        tp.remind = rwc.on ? rwc.list.slice().sort(function (a, b) { return a - b; }) : [];
+        rwc = null; tp.page = 'main'; paint();
+      });
+    }
     function paint() {
       lastTimeRender = open;
       var html;
       if (tp.page === 'rep') html = repHtml();
       else if (tp.page === 'wk') html = wkHtml();
       else if (tp.page === 'custom') html = customHtml();
+      else if (tp.page === 'remind') html = remindHtml();
       else html = mainHtml();
       openSheet(html);
       bindPage();
@@ -780,12 +833,14 @@
       var body = $('sheetBody');
       var back = document.getElementById('tpBack');
       if (back) back.addEventListener('click', function () {
-        if (tp.page === 'main') { if (onBack) onBack(); }
-        else { tp.page = tp.page === 'rep' ? 'main' : 'rep'; paint(); }
+        if (tp.page === 'main') { if (onBack) onBack(); return; }
+        if (tp.page === 'remind') { rwc = null; tp.page = 'main'; paint(); return; }
+        tp.page = tp.page === 'rep' ? 'main' : 'rep'; paint();
       });
       if (tp.page === 'main') { bindMain(body); return; }
       if (tp.page === 'rep') { bindRep(body); return; }
       if (tp.page === 'wk') { bindWk(body); return; }
+      if (tp.page === 'remind') { bindRemind(body); return; }
       bindCustom(body);
     }
     function bindMain(body) {
@@ -795,9 +850,11 @@
       body.querySelectorAll('[data-nav]').forEach(function (b) {
         b.addEventListener('click', function () {
           readInputs();
-          tp.m += +b.dataset.nav;
-          if (tp.m < 0) { tp.m = 11; tp.y--; }
-          if (tp.m > 11) { tp.m = 0; tp.y++; }
+          tp.m += +b.dataset.nav; // ±1 换月 / ±12 换年
+          while (tp.m < 0) { tp.m += 12; tp.y--; }
+          while (tp.m > 11) { tp.m -= 12; tp.y++; }
+          if (tp.y < 1900) { tp.y = 1900; tp.m = 0; }
+          if (tp.y > 2199) { tp.y = 2199; tp.m = 11; }
           paint();
         });
       });
@@ -808,8 +865,9 @@
           paint();
         });
       });
-      document.getElementById('tpRepRow').addEventListener('click', function () { tp.page = 'rep'; paint(); });
-      $('tpClear').addEventListener('click', function () { onOk({ tmode: '', due: '', st: '', et: '', rep: '' }); });
+      document.getElementById('tpRepRow').addEventListener('click', function () { readInputs(); tp.page = 'rep'; paint(); });
+      document.getElementById('tpRemindRow').addEventListener('click', function () { readInputs(); rwc = null; tp.page = 'remind'; paint(); });
+      $('tpClear').addEventListener('click', function () { onOk({ tmode: '', due: '', st: '', et: '', rep: '', remind: [] }); });
       $('tpOk').addEventListener('click', function () { onOk(collect()); });
     }
     function bindRep(body) {
@@ -884,7 +942,8 @@
         tmode: tp.tmode, due: tp.due,
         st: tp.tmode === 'allday' ? '' : (tp.st || ''),
         et: tp.tmode === 'range' ? (tp.et || '') : '',
-        rep: tp.rep
+        rep: tp.rep,
+        remind: (tp.due || tp.rep) ? tp.remind.slice() : [] // 无日期也无重复 = 无提醒锚点，一并清空
       };
     }
     function open() { tp.page = 'main'; paint(); }
@@ -1039,7 +1098,7 @@
     function reOpen() { sheetEditItem(lid, iid); } // 时间面板返回/确定后重读条目重绘
     $('eiTime').addEventListener('click', function () {
       openTimePanel(
-        { tmode: it.tmode, due: it.due, st: it.st, et: it.et, rep: it.rep },
+        { tmode: it.tmode, due: it.due, st: it.st, et: it.et, rep: it.rep, remind: it.remind },
         function (t) {
           S.itemSetTime(lid, iid, (t.tmode || t.due || t.rep) ? t : null);
           reOpen();
@@ -1380,6 +1439,50 @@
     document.addEventListener('visibilitychange', function () {
       if (!document.hidden) render();
     });
+    startRemindPoll();
+  }
+
+  /* ---------- 提醒轮询兜底（NAS 网页端 / 普通浏览器）----------
+   * APP 内由原生 AlarmManager 系统通知负责（store.scheduleReminders 经 AndroidBridge 下发），
+   * 此处只在无 AndroidBridge.setReminders 的环境生效：页面开着时每 20s 扫一次，
+   * 到点（2 分钟窗口内）toast 提示并尝试浏览器 Notification；已触发 id 记当天防重。
+   */
+  function startRemindPoll() {
+    if (!S.reminderAlarms) return;
+    if (window.AndroidBridge && AndroidBridge.setReminders) return; // APP 内走系统通知
+    var KEY = 'mt_remind_fired';
+    function check() {
+      try {
+        var now = Date.now();
+        var fresh = S.reminderAlarms(now - 120000).filter(function (a) {
+          return a.ts <= now; // 回看 2 分钟：页面开着时刚过点的 toast 提示（不补更久旧账）
+        });
+        if (!fresh.length) return;
+        var st = {};
+        try { st = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { st = {}; }
+        var day = new Date().toDateString();
+        if (st.day !== day) st = { day: day, ids: [] };
+        var pending = fresh.filter(function (a) { return st.ids.indexOf(a.id) < 0; });
+        if (!pending.length) return;
+        pending.forEach(function (a) {
+          st.ids.push(a.id);
+          toast('⏰ ' + a.title + '（' + a.body + '）', 4000);
+        });
+        while (st.ids.length > 200) st.ids.shift();
+        localStorage.setItem(KEY, JSON.stringify(st));
+        if (window.Notification) {
+          if (Notification.permission === 'granted') {
+            pending.forEach(function (a) {
+              try { new Notification(a.title, { body: a.body, tag: a.id }); } catch (e) { /* 忽略 */ }
+            });
+          } else if (Notification.permission === 'default') {
+            Notification.requestPermission();
+          }
+        }
+      } catch (e) { /* 轮询异常静默 */ }
+    }
+    setInterval(check, 20000);
+    setTimeout(check, 1500);
   }
 
   document.addEventListener('DOMContentLoaded', init);

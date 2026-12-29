@@ -26,7 +26,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.MT = window.MT || {};
-window.MT.version = '1.5.0';
+window.MT.version = '1.6.0';
 
 (function () {
   'use strict';
@@ -43,6 +43,9 @@ window.MT.version = '1.5.0';
 
   var EMOJIS = ['📋', '🛒', '🏠', '🎁', '💡', '✈️', '📚', '💼', '🍳', '🧾', '🎯', '🌱'];
   var COLORS = ['yellow', 'pink', 'blue', 'green', 'orange'];
+  // 提醒提前量（分钟，0=准时）：与 UI chips 一一对应，normRemind 白名单
+  var REMIND_LEADS = [0, 5, 15, 30, 60, 120];
+  MT.REMIND_LEADS = REMIND_LEADS;
   // 四象限默认标题（与 app.js QUADS 图标一一对应，改名后仍可恢复默认）
   var QUAD_TITLES = { q0: '重要且紧急', q1: '重要不紧急', q2: '紧急不重要', q3: '不紧急不重要' };
 
@@ -96,6 +99,16 @@ window.MT.version = '1.5.0';
   }
 
   /* ---------- 规范化 ---------- */
+  // 提醒提前量（分钟）：0=准时；最多 3 项、去重、升序；非法/空 = 不提醒
+  function normRemind(r) {
+    var out = [];
+    (Array.isArray(r) ? r : []).forEach(function (v) {
+      v = +v;
+      if (REMIND_LEADS.indexOf(v) >= 0 && out.indexOf(v) < 0) out.push(v);
+    });
+    out.sort(function (a, b) { return a - b; });
+    return out.slice(0, 3);
+  }
   function normItem(it) {
     it = it || {};
     var tmode = ['point', 'range', 'allday'].indexOf(it.tmode) >= 0 ? it.tmode : '';
@@ -117,6 +130,7 @@ window.MT.version = '1.5.0';
       st: tmode ? st : '',
       et: tmode === 'range' ? et : '',
       rep: normRep(it.rep),
+      remind: normRemind(it.remind),
       ts: +it.ts || 0
     };
   }
@@ -243,6 +257,8 @@ window.MT.version = '1.5.0';
     store.lists = (Array.isArray(data) ? data : []).map(normList).filter(function (r) { return r.id; });
     store.metaLists = { ver: ver || genVer(), ts: ts || 0, dirty: false };
     persistLists();
+    rebindOrphanRoles(); // 远端条目可能引用本机已重建/重映射的角色 id，按快照名回绑
+    scheduleReminders(); // 远端改动（完成/删除/改时间）后重排提醒
     if (store.onChange) store.onChange();
   };
   store.adoptNotes = function (data, ts, ver) {
@@ -290,6 +306,8 @@ window.MT.version = '1.5.0';
       saveJSON(KEY_META_QUAD, store.metaQuad);
     }
     hydrateRoles();
+    rebindOrphanRoles();
+    scheduleReminders(); // 启动即校准（升级后首启 / 长期未启动漏排的补排）
   };
 
   // 老数据兼容：条目快照挂着 roleId 但全局角色没有它（迁移前旧端数据）→ 按快照名补片进全局
@@ -308,10 +326,34 @@ window.MT.version = '1.5.0';
     });
   }
 
+  // 角色回绑（2026-12-29 需求一）：角色同步用墓碑重映射 id，删除后重建的同名角色拿到新 id，
+  // 旧条目引用旧 id 成为孤儿——「全部」视图按快照名分组仍可见，但角色筛选 chip 用新 id
+  // 匹配不到，表现为「老公归属下看不到数据」。启动/收养时按快照名精确匹配在世角色 →
+  // 回绑 roleId/roleName（同名单一匹配才回绑，不改条目其他字段）。
+  function rebindOrphanRoles() {
+    var changed = false;
+    store.lists.forEach(function (l) {
+      l.items.forEach(function (it) {
+        var rid = String(it.roleId || '');
+        if (!rid) return;
+        var r = window.XJRoles.byId(rid);
+        if (r && !r.del) return; // 在世角色，无需回绑
+        var nm = String(it.roleName || '').trim();
+        if (!nm) return;
+        var m = window.XJRoles.byName(nm);
+        if (!m || m.del || m.id === rid) return;
+        it.roleId = m.id;
+        it.roleName = m.name;
+        changed = true;
+      });
+    });
+    if (changed) bump('lists');
+  }
+
   // 数据版本刷新 + 标脏（所有写操作都经此持久化并触发防抖推送）
   function bump(which) {
     var meta = { ver: genVer(), ts: Date.now(), dirty: true };
-    if (which === 'lists') { store.metaLists = meta; persistLists(); }
+    if (which === 'lists') { store.metaLists = meta; persistLists(); scheduleReminders(); }
     else if (which === 'notes') { store.metaNotes = meta; persistNotes(); }
     else { store.metaQuad = meta; persistQuad(); }
     var sec = which === 'lists' ? SEC_LISTS : which === 'notes' ? SEC_NOTES : SEC_META;
@@ -400,7 +442,7 @@ window.MT.version = '1.5.0';
       q: [0, 1, 2, 3].indexOf(q) >= 0 ? q : 1,
       roleId: role.roleId, roleName: role.roleName,
       due: isDate(due) ? due : '',
-      tmode: '', st: '', et: '', rep: '',
+      tmode: '', st: '', et: '', rep: '', remind: [],
       ts: Date.now()
     });
     bump('lists');
@@ -424,6 +466,7 @@ window.MT.version = '1.5.0';
         if (it.tmode === 'range' && it.st && !it.et) it.et = it.st; // 有始无终 → 同刻
         if (it.tmode === 'range' && !it.st) it.tmode = ''; // 时间段必须有开始时间
         it.rep = normRep(time.rep);
+        it.remind = normRemind(time.remind); // 提醒（分钟提前量数组，最多 3 项）
         break;
       }
     }
@@ -777,6 +820,64 @@ window.MT.version = '1.5.0';
     else if (tmode === 'point') parts.push(st);
     return parts.join(' ');
   };
+
+  /* ---------- 提醒（2026-12-29 新增）：事项到点系统通知 ----------
+   * item.remind = 提前量分钟数组（0=准时，5/15/30/60/120），最多 3 项，空 = 不提醒。
+   * 到点时刻：due+st 自然时刻；仅 due 无 st（全天/旧数据）按 09:00；重复无 due 用下次
+   * 发生日（完成后自动按新周期重排）。APP 内经 AndroidBridge.setReminders 全量下发
+   * （原生 AlarmManager 替换式排程，开机/时间校准由 BootReceiver 重排，APP 无需在场）；
+   * 网页端（NAS/浏览器）无原生桥时由 app.js 轮询 toast + 浏览器 Notification 兜底。
+   */
+  MT.remindLabel = function (lead) {
+    if (lead === 0) return '准时提醒';
+    return lead % 60 === 0 ? '提前' + (lead / 60) + '小时' : '提前' + lead + '分钟';
+  };
+  // 提醒锚点时刻（ms）：无有效时间/已完成 → 0
+  function remindBase(it) {
+    if (!it || it.done) return 0;
+    var d = isDate(it.due) ? it.due : (it.rep ? store.nextOccur('', it.rep, todayStr()) : '');
+    if (!isDate(d)) return 0;
+    var t = isTime(it.st) ? it.st : '09:00';
+    return new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10),
+      +t.slice(0, 2), +t.slice(3, 5), 0, 0).getTime();
+  }
+  // 当前应排程的提醒清单（替换式全量下发）；fromTs 可选回看起点（网页轮询兜底传
+  // now-120000 以拿到刚过点的提醒），缺省=现在 → 只含未来（原生排程不需要过去的）
+  store.reminderAlarms = function (fromTs) {
+    var since = typeof fromTs === 'number' ? fromTs : Date.now();
+    var out = [];
+    store.lists.forEach(function (l) {
+      l.items.forEach(function (it) {
+        var base = remindBase(it);
+        if (!base) return;
+        normRemind(it.remind).forEach(function (lead) {
+          var ts = base - lead * 60000;
+          if (ts <= since) return;
+          out.push({
+            id: l.id + '_' + it.id + '_' + lead, ts: ts,
+            title: it.text.slice(0, 40),
+            body: (l.name ? l.name + ' · ' : '') + MT.remindLabel(lead),
+            lid: l.id, iid: it.id
+          });
+        });
+      });
+    });
+    out.sort(function (a, b) { return a.ts - b.ts; });
+    return out;
+  };
+  // 排程（APP 内有效）；首次有提醒时顺带申请 Android 13+ 通知权限（每设备只问一次）
+  function scheduleReminders() {
+    try {
+      if (window.AndroidBridge && AndroidBridge.setReminders) {
+        var alarms = store.reminderAlarms();
+        AndroidBridge.setReminders(JSON.stringify(alarms));
+        if (alarms.length && AndroidBridge.notifPermission && !localStorage.getItem('mt_notif_asked')) {
+          localStorage.setItem('mt_notif_asked', '1');
+          AndroidBridge.notifPermission();
+        }
+      }
+    } catch (e) { /* 原生层异常不影响页面 */ }
+  }
 
   /* ---------- 同步接入 ---------- */
   if (window.XJSync) {

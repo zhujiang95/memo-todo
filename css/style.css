@@ -653,7 +653,18 @@ html[data-theme="dark"] .note-card { border-color: rgba(255, 255, 255, .12); }
 .tp-seg button.on { background: var(--surface, #fff); color: var(--primary-deep); font-weight: 600; box-shadow: 0 1px 4px rgba(38, 68, 54, 0.14); }
 .tp-calhead { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
 .tp-calhead b { font-size: 14px; }
-.tp-nav { width: 36px; height: 32px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: 15px; }
+.tp-navgrp { display: flex; gap: 4px; }
+.tp-nav { width: 32px; height: 32px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-size: 15px; font-family: inherit; }
+
+/* 提醒设置页：开关 + 提醒项 chips（2026-12-29 需求三，飞牛端样式） */
+.tp-switch { width: 44px; height: 26px; border-radius: 13px; background: var(--line); position: relative; flex: none; transition: background .18s; }
+.tp-switch i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .18s; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+.tp-switch.on { background: var(--primary); }
+.tp-switch.on i { left: 21px; }
+.tp-chips { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 0 12px; }
+.tp-chip { padding: 7px 14px; border-radius: 17px; border: 1px solid var(--line); background: var(--bg); color: var(--ink-2); font-size: 13px; font-family: inherit; transition: all .15s; }
+.tp-chip.on { border-color: var(--primary); background: var(--primary-soft); color: var(--primary-deep); font-weight: 600; }
+.tp-chip.off { opacity: .4; }
 .tp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
 .tp-weeks span { font-size: 10.5px; color: var(--muted); text-align: center; padding: 4px 0; }
 .tp-day { min-height: 42px; border-radius: 10px; border: none; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; padding: 1px 0; }
