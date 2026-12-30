@@ -351,6 +351,13 @@ window.MT.version = '1.6.1';
   }
 
   // 数据版本刷新 + 标脏（所有写操作都经此持久化并触发防抖推送）
+  // 桌面组件联动：任何写操作后防抖 800ms 重建 widget_data.json 并刷新桌面实例（网页端无 bridge 自动空转）
+  var _wpT = null;
+  function scheduleWidgetPush() {
+    if (!(window.XJWidget && XJWidget.push)) return;
+    if (_wpT) clearTimeout(_wpT);
+    _wpT = setTimeout(function () { _wpT = null; try { XJWidget.push(); } catch (e) { /* 忽略 */ } }, 800);
+  }
   function bump(which) {
     var meta = { ver: genVer(), ts: Date.now(), dirty: true };
     if (which === 'lists') { store.metaLists = meta; persistLists(); scheduleReminders(); }
@@ -358,6 +365,7 @@ window.MT.version = '1.6.1';
     else { store.metaQuad = meta; persistQuad(); }
     var sec = which === 'lists' ? SEC_LISTS : which === 'notes' ? SEC_NOTES : SEC_META;
     if (window.XJSync) window.XJSync.markDirty(sec);
+    scheduleWidgetPush(); // 数据变更 → 桌面四象限/待办组件即时刷新
     if (store.onChange) store.onChange(); // 本地写操作即时刷新 UI
   }
 
