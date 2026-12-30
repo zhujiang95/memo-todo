@@ -98,8 +98,8 @@
   }
 
   // ---------- 组件配置（与 widget-data.js WCFG_DEF 同源；缺失字段落默认值） ----------
-  // quad.count = 每象限条数（1..4）；click：'detail' 行点击进详情 / 'quad' 进四象限页；
-  // showTime：组件是否显示时间与重复行；showLunar：时间选择面板是否显示农历/节日
+  // quad.count = 历史遗留（2.1.25 起组件全展示+象限内滑动，不再截断）；click：'detail' 行点击进详情 /
+  // 'quad' 进四象限页；showTime：组件是否显示时间与重复行；showLunar：时间选择面板是否显示农历/节日
   var WCFG_DEF = {
     todo: { role: 'all', showDone: false, count: 6, sort: 'due', showDue: true, opacity: 3 },
     quad: { role: 'all', showDone: false, count: 3, q: 0, sort: 'due', showTime: true, opacity: 3, click: 'detail', showLunar: true }
@@ -161,7 +161,7 @@
 
   // ---------- 组件设置 ----------
   // todo：角色/已完成/显示数量(3..10)/排序/透明度/显示截止时间
-  // quad：角色/已完成/每象限条数(1..4)/排序/透明度/显示时间与重复/农历节日/点击行为
+  // quad：角色/已完成/排序/透明度/显示时间与重复/农历节日/点击行为（事项全展示+象限内滑动，无条数设置）
   function widgetSettings(sec) {
     var c = cfg(sec);
     var isQuad = sec === 'quad';
@@ -171,7 +171,7 @@
       roles.map(function (r) {
         return '<option value="' + esc(r.id) + '"' + (c.role === r.id ? ' selected' : '') + '>' + esc(r.name) + '</option>';
       }).join('');
-    var counts = isQuad ? [1, 2, 3, 4] : [3, 4, 5, 6, 7, 8, 9, 10];
+    var counts = [3, 4, 5, 6, 7, 8, 9, 10];
     var countSel = counts.map(function (n) {
       return '<option value="' + n + '"' + (parseInt(c.count, 10) === n ? ' selected' : '') + '>' + n + ' 条</option>';
     }).join('');
@@ -188,20 +188,20 @@
       '<label class="wtb-switch"><input id="wtb-set-done" type="checkbox"' + (c.showDone ? ' checked' : '') + '><span>显示已完成事项</span></label>' +
       (isQuad
         ? '<label class="wtb-switch"><input id="wtb-set-time" type="checkbox"' + (c.showTime !== false ? ' checked' : '') + '><span>显示时间与重复规则</span></label>' +
-        '<div class="wtb-field"><label>每象限显示条数</label><select id="wtb-set-count">' + countSel + '</select></div>' +
         '<div class="wtb-field"><label>点击事项</label><select id="wtb-set-click">' + clickSel + '</select></div>' +
         '<label class="wtb-switch"><input id="wtb-set-lunar" type="checkbox"' + (c.showLunar !== false ? ' checked' : '') + '><span>新增时显示农历与节日</span></label>'
         : '<label class="wtb-switch"><input id="wtb-set-due" type="checkbox"' + (c.showDue ? ' checked' : '') + '><span>显示截止时间</span></label>' +
         '<div class="wtb-field"><label>显示数量</label><select id="wtb-set-count">' + countSel + '</select></div>') +
       '<div class="wtb-field"><label>排序方式</label><select id="wtb-set-sort">' + sortSel + '</select></div>' +
       '<div class="wtb-field"><label>组件透明度</label><select id="wtb-set-opa">' + opaSel + '</select></div>' +
-      '<div class="wtb-tip">保存后桌面组件立即生效；不同尺寸组件共用本配置（组件会按桌面空间自动减少条数）</div>',
+      '<div class="wtb-tip">' + (isQuad
+        ? '保存后桌面组件立即生效；事项全部展示，超出部分在象限内上下滑动查看'
+        : '保存后桌面组件立即生效；不同尺寸组件共用本配置（组件会按桌面空间自动减少条数）') + '</div>',
       function () {
         var roleVal = document.getElementById('wtb-set-role').value;
         var patch = {
           role: roleVal,
           showDone: document.getElementById('wtb-set-done').checked,
-          count: parseInt(document.getElementById('wtb-set-count').value, 10) || (isQuad ? 3 : 6),
           sort: document.getElementById('wtb-set-sort').value,
           opacity: parseInt(document.getElementById('wtb-set-opa').value, 10) || 3
         };
@@ -211,6 +211,7 @@
           patch.showLunar = document.getElementById('wtb-set-lunar').checked;
         } else {
           patch.showDue = document.getElementById('wtb-set-due').checked;
+          patch.count = parseInt(document.getElementById('wtb-set-count').value, 10) || 6;
         }
         saveCfg(sec, patch);
         if (isQuad) {
