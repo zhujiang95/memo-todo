@@ -405,6 +405,19 @@
     $('meSyncState').textContent = syncOn ? '已连接，自动同步中' : '本地模式（未连接数据中心）';
     $('meVer').textContent = VERSION;
     $('dataVer').textContent = S.metaLists.ver || '';
+    // 提醒与通知卡（2026-12-31 提醒修复）：仅 APP 内显示；进页即刷新一次权限快照（同步桥调用）
+    var card = $('meRemindCard');
+    if (!(window.AndroidBridge && AndroidBridge.reminderEnv)) { card.style.display = 'none'; return; }
+    if (MT.refreshReminderEnv) MT.refreshReminderEnv();
+    card.style.display = '';
+    var bad = [];
+    if (localStorage.getItem('mt_notif_perm') === 'denied') bad.push('通知权限');
+    if (localStorage.getItem('mt_channel') === 'off') bad.push('通知渠道');
+    if (localStorage.getItem('mt_battery_ok') === '0') bad.push('电池白名单');
+    if (localStorage.getItem('mt_alarm_exact') === '0') bad.push('精确闹钟');
+    $('meRemindEnv').textContent = bad.length
+      ? '⚠ 异常：' + bad.join('、') + ' 未就绪，到点可能不弹通知'
+      : '✓ 权限正常（通知/渠道/电池/闹钟）';
   }
 
   function render() {
@@ -779,17 +792,26 @@
     // 开关与选择独立：关 = chips 置灰；开 = 可多选（点灰 chip 直接开启并选中），
     // 空选保存 = 不提醒。上限 3 个，超出 toast 拒绝。
     var rwc = null;
-    // 原生提醒环境提示行（2026-12-31）：通知权限被拒 / 精确闹钟未授权时给出原因与设置入口，
-    // 不主动反复弹窗；无 AndroidBridge（NAS 网页端）不显示，网页端由浏览器 Notification 兜底
+    // 原生提醒环境提示行（2026-12-31）：通知权限被拒 / 精确闹钟未授权 / 电池优化未加白 /
+    //   通知渠道被关闭时给出原因与设置入口，不主动反复弹窗；电池策略说明常驻（部分国产 ROM
+    //   后台杀进程后到点不送通知，如实告知避免「设置了却没响」的困惑）；
+    //   无 AndroidBridge（NAS 网页端）不显示，网页端由浏览器 Notification 兜底
     function remindEnvHint() {
       if (!(window.AndroidBridge && AndroidBridge.reminderEnv)) return '';
       var rows = '';
       if (localStorage.getItem('mt_notif_perm') === 'denied') {
         rows += '<div class="tp-warn">系统通知权限已被拒绝，提醒不会弹出。<button type="button" id="tpNotifSet">去开启通知</button></div>';
       }
+      if (localStorage.getItem('mt_channel') === 'off') {
+        rows += '<div class="tp-warn">「事项提醒」通知渠道已被关闭，提醒不会弹出。<button type="button" id="tpNotifSet2">去开启渠道</button></div>';
+      }
+      if (localStorage.getItem('mt_battery_ok') === '0') {
+        rows += '<div class="tp-warn">本应用未加入电池优化白名单，后台/杀进程后提醒可能被系统拦截。<button type="button" id="tpBatterySet">去加白</button></div>';
+      }
       if (localStorage.getItem('mt_alarm_exact') === '0') {
         rows += '<div class="tp-warn">未授权「闹钟和提醒」，到点可能延迟数分钟。<button type="button" id="tpExactSet">去授权</button></div>';
       }
+      rows += '<div class="tp-tip">部分安卓机型受系统电池策略限制，后台无法保证提醒准时送达；建议允许自启动并加入电池优化白名单。</div>';
       return rows;
     }
     function remindHtml() {
@@ -812,6 +834,14 @@
       var ns = document.getElementById('tpNotifSet');
       if (ns) ns.addEventListener('click', function () {
         try { AndroidBridge.openNotifSettings(); } catch (e) { toast('无法打开系统设置'); }
+      });
+      var ns2 = document.getElementById('tpNotifSet2'); // 渠道开关与应用通知同页，复用入口
+      if (ns2) ns2.addEventListener('click', function () {
+        try { AndroidBridge.openNotifSettings(); } catch (e) { toast('无法打开系统设置'); }
+      });
+      var bs = document.getElementById('tpBatterySet');
+      if (bs) bs.addEventListener('click', function () {
+        try { AndroidBridge.openBatterySettings(); } catch (e) { toast('无法打开系统设置'); }
       });
       var es = document.getElementById('tpExactSet');
       if (es) es.addEventListener('click', function () {
@@ -1128,7 +1158,8 @@
         function (t) {
           S.itemSetTime(lid, iid, (t.tmode || t.due || t.rep) ? t : null);
           reOpen();
-          toast('时间已更新');
+          // 提醒保存成功轻提示（2026-12-31）：设了提醒给明确确认，避免「不知道有没有设置上」
+          toast(t.remind && t.remind.length ? '时间已更新 · 提醒已设置 ⏰' : '时间已更新');
         },
         reOpen
       );
@@ -1252,6 +1283,45 @@
     openSheet(html);
     $('sheetBody').addEventListener('click', function (e) {
       if (e.target.closest('#fCloseRoles')) closeSheet();
+    });
+  }
+
+  /* ---------- 提醒调度日志（2026-12-31 提醒修复）----------
+   * 读取原生 reminder_log.json 最近记录（环形 ≤200 条），排查「权限已开但没弹通知」：
+   * set=全量下发 reg=已注册 skip=过期跳过 ok=触发已发 fail=失败(info=原因) cancel=撤销旧任务。
+   * 仅 APP 内可用（无桥环境入口卡片整个隐藏）；一次全量重排会写多条 reg，属预期。
+   */
+  function sheetRemindLog() {
+    var arr = [];
+    try { arr = JSON.parse(AndroidBridge.reminderLog() || '[]'); } catch (e) { arr = []; }
+    var TYPE = {
+      set: ['下发', '#7AA2E8'], reg: ['注册', '#3FAE78'], skip: ['过期跳', '#999'],
+      ok: ['已触发', '#3FAE78'], fail: ['失败', '#E0604A'], cancel: ['撤销', '#E0A34A']
+    };
+    function fmtTs(ts) {
+      var d = new Date(ts);
+      function p(x) { x = String(x); return x.length < 2 ? '0' + x : x; }
+      return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+    }
+    var rows = '';
+    arr.slice(-50).reverse().forEach(function (o) { // 最近 50 条，最新在上
+      var ty = TYPE[o.t] || [o.t || '?', '#999'];
+      var extra = [];
+      if (o.at) extra.push('提醒@' + fmtTs(o.at));
+      if (o.info) extra.push(String(o.info));
+      rows += '<div class="rl-row"><span class="rl-t">' + fmtTs(o.ts) + '</span>' +
+        '<span class="rl-badge" style="background:' + ty[1] + '">' + esc(ty[0]) + '</span>' +
+        '<span class="rl-main">' + esc(o.id || '—') +
+        (extra.length ? '<i>' + esc(extra.join(' · ')) + '</i>' : '') + '</span></div>';
+    });
+    if (!rows) rows = '<div class="f-sub">暂无调度记录：给事项设一个提醒后回来看</div>';
+    openSheet('<div class="f-title">提醒调度日志</div>' +
+      '<div class="f-sub">最近 50 条（新→旧）。reg=注册 ok=触发已发 fail=失败原因 skip=过期跳过；' +
+      '有 reg 无 ok/fail = 闹钟没触发（多为电池策略拦截）</div>' +
+      '<div class="rl-list">' + rows + '</div>' +
+      '<button id="fCloseLog" class="btn block">关闭</button>');
+    $('sheetBody').addEventListener('click', function (e) {
+      if (e.target.closest('#fCloseLog')) closeSheet();
     });
   }
 
@@ -1402,6 +1472,7 @@
       if (window.XJ) location.href = '../../index.html';
     });
     $('opRoles').addEventListener('click', sheetRoles);
+    $('opRemindLog').addEventListener('click', sheetRemindLog);
     $('opExport').addEventListener('click', exportBackup);
     $('opImport').addEventListener('click', function () { $('importInput').click(); });
     $('opClear').addEventListener('click', function () {
@@ -1472,8 +1543,10 @@
   }
 
   /* ---------- 错过提醒补提示（2026-12-31）----------
-   * 原生闹钟对已过去的时间不排程（静默跳过）；打开页面时对过去 24h 内到点但未完成的事项
+   * 原生闹钟对已过去的时间不排程（静默跳过）；打开页面时对过去 72h 内到点但未完成的事项
    * 做一次性聚合 toast（不补发系统通知防打扰），并计入 mt_remind_fired 防重复提示。
+   * 原 24h → 72h（2026-12-31 提醒修复）：更早的过期项不再静默丢弃，隔了两天以上
+   * 打开 APP 也能看到错过账单；超过 72h 的极端旧账仍丢弃（避免隔月轰炸）。
    */
   function notifyMissedReminders() {
     try {
@@ -1482,7 +1555,7 @@
       // 含历史发生日（2026-12-31 体检）：无 due 重复任务锚点恒在未来、过期项已重排，
       // reminderAlarms 回看拿不到它们的错过发生日 → 用 reminderAlarmsIn 按天重算
       var scan = S.reminderAlarmsIn || S.reminderAlarms;
-      var missed = scan.call(S, now - 864e5, now).filter(function (a) { return a.ts <= now; });
+      var missed = scan.call(S, now - 72 * 864e5, now).filter(function (a) { return a.ts <= now; });
       if (!missed.length) return;
       var KEY = 'mt_remind_fired';
       var st = {};

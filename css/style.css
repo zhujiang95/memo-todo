@@ -704,6 +704,15 @@ html[data-theme="dark"] .note-card { border-color: rgba(255, 255, 255, .12); }
 .tp-custom { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 2px 8px; font-size: 14px; color: var(--ink-2); }
 .tp-custom input[type="number"] { width: 60px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 6px; background: var(--bg); color: var(--ink); text-align: center; font-size: 14px; }
 .tp-custom select { flex: 1; min-width: 90px; border: 1px solid var(--line); border-radius: 10px; padding: 9px 8px; background: var(--bg); color: var(--ink); font-size: 14px; }
+
+/* 提醒调度日志弹层（2026-12-31 提醒修复）：时间 + 事件徽标 + id/详情，最新在上 */
+.rl-list { max-height: 52vh; overflow-y: auto; border-top: 1px solid var(--line); margin-top: 4px; }
+.rl-row { display: flex; align-items: baseline; gap: 8px; padding: 9px 2px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.rl-row:last-child { border-bottom: none; }
+.rl-t { color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+.rl-badge { flex: none; font-size: 10.5px; color: #fff; border-radius: 8px; padding: 2px 7px; line-height: 1.4; }
+.rl-main { flex: 1; min-width: 0; word-break: break-all; color: var(--ink-2); line-height: 1.5; }
+.rl-main i { font-style: normal; color: var(--muted); font-size: 11.5px; }
 .tp-acts { display: flex; gap: 8px; margin-top: 14px; }
 .tp-acts .btn { flex: 1; padding: 11px 0; font-size: 14px; }
 .tp-acts .btn.block { flex: 1; }

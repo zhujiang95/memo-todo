@@ -75,6 +75,19 @@
         <div class="me-about">分区：<b>todo.lists</b>（清单+条目）/ <b>todo.notes</b>（便签）/ <b>todo.meta</b>（象限标题）。<br>
         角色 2026-12-28 起上提全局（<b>sys.roles</b>，在主页⚙设置管理）；多端各加清单/便签会自动合并保留；同一清单两端各加条目也会合并（同 id 条目本地优先）。</div>
       </div>
+      <div class="me-card" id="meRemindCard" style="display:none">
+        <div class="mc-head">提醒与通知</div>
+        <div class="me-item">
+          <span class="mi-icon">🔔</span>
+          <span class="mi-main"><span id="meRemindEnv">—</span>
+          <span class="mi-sub" style="display:block">权限异常时到点不会弹通知；异常项可到条目「提醒」页一键跳系统设置</span></span>
+        </div>
+        <div class="me-item" id="opRemindLog">
+          <span class="mi-icon">🗒️</span>
+          <span class="mi-main">提醒调度日志<span class="mi-sub" style="display:block">最近注册/触发/取消记录，排查「没弹通知」用</span></span>
+          <span class="mi-arrow">›</span>
+        </div>
+      </div>
       <div class="me-card">
         <div class="mc-head">待办角色（全局成员）</div>
         <div class="me-item" id="opRoles">

@@ -26,7 +26,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.MT = window.MT || {};
-window.MT.version = '1.6.4';
+window.MT.version = '1.6.5';
 
 (function () {
   'use strict';
@@ -963,14 +963,17 @@ window.MT.version = '1.6.4';
       }
     } catch (e) { /* 原生层异常不影响页面 */ }
   }
-  // 原生提醒环境快照（通知权限/精确闹钟授权）落 localStorage，供提醒设置页展示提示与「去设置」；
-  // 无桥环境（NAS 网页端）不写，页面按浏览器 Notification 能力自行兜底
+  // 原生提醒环境快照（通知权限/精确闹钟/电池优化白名单/通知渠道开关）落 localStorage，
+  // 供提醒设置页展示提示与「去设置」；无桥环境（NAS 网页端）不写，页面按浏览器
+  // Notification 能力自行兜底。旧 APK 无 battery/channel 字段 → 不写 → 提示行不出现（向后兼容）
   MT.refreshReminderEnv = function () {
     try {
       if (!(window.AndroidBridge && AndroidBridge.reminderEnv)) return;
       var env = JSON.parse(AndroidBridge.reminderEnv() || '{}');
       if (env.notif) localStorage.setItem('mt_notif_perm', env.notif);
-      localStorage.setItem('mt_alarm_exact', env.exact ? '1' : '0');
+      if (typeof env.exact === 'boolean') localStorage.setItem('mt_alarm_exact', env.exact ? '1' : '0');
+      if (typeof env.battery === 'boolean') localStorage.setItem('mt_battery_ok', env.battery ? '1' : '0');
+      if (env.channel) localStorage.setItem('mt_channel', env.channel);
     } catch (e) { /* 忽略 */ }
   };
 
