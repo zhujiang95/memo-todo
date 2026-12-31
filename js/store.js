@@ -26,7 +26,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.MT = window.MT || {};
-window.MT.version = '1.6.1';
+window.MT.version = '1.6.4';
 
 (function () {
   'use strict';
@@ -109,6 +109,11 @@ window.MT.version = '1.6.1';
     out.sort(function (a, b) { return a - b; });
     return out.slice(0, 3);
   }
+  // done 严格归一（2026-12-31）：仅 true/1/'1'/'true' 视为已完成；缺省/null/''/0/'0'/'false'/
+  //   无法识别的旧枚举值一律未完成（宽泛真值判断会把字符串 "false" 误判成已完成）
+  function normDone(v) {
+    return v === true || v === 1 || v === '1' || v === 'true';
+  }
   function normItem(it) {
     it = it || {};
     var tmode = ['point', 'range', 'allday'].indexOf(it.tmode) >= 0 ? it.tmode : '';
@@ -121,7 +126,7 @@ window.MT.version = '1.6.1';
     return {
       id: String(it.id || ''),
       text: String(it.text || '').trim().slice(0, 100),
-      done: !!it.done,
+      done: normDone(it.done),
       q: [0, 1, 2, 3].indexOf(it.q) >= 0 ? it.q : 1,
       roleId: String(it.roleId || ''),
       roleName: String(it.roleName || '').slice(0, 10),
@@ -309,6 +314,12 @@ window.MT.version = '1.6.1';
     rebindOrphanRoles();
     scheduleReminders(); // 启动即校准（升级后首启 / 长期未启动漏排的补排）
   };
+
+  // 从 localStorage 重新装载（2026-12-31）：桌面快捷新增弹窗（quad-add.html）与本页
+  // 同进程不同 WebView——弹窗写入的 localStorage 本页内存态（store.lists/metaLists）看不到，
+  // 切回 APP 时不 reload 会一直展示旧数据（表现为新条目「消失」）。
+  // 回前台/聚焦时调用；再走一遍 load() 的归一化与迁移，幂等无害。
+  store.reload = function () { store.load(); if (store.onChange) store.onChange(); };
 
   // 老数据兼容：条目快照挂着 roleId 但全局角色没有它（迁移前旧端数据）→ 按快照名补片进全局
   // （跳过已存在（含停用/墓碑）与已推导的 id，防止把已删角色复活）；条目数据不变
@@ -533,6 +544,7 @@ window.MT.version = '1.6.1';
             id: newId(), text: it.text, done: false, q: it.q,
             roleId: it.roleId, roleName: it.roleName,
             due: next, tmode: it.tmode, st: it.st, et: it.et, rep: it.rep,
+            remind: normRemind(it.remind), // 2026-12-31 修复：下一次条目继承提醒设置（此前丢失导致重复任务只提醒一次）
             ts: Date.now()
           });
         }
@@ -840,10 +852,25 @@ window.MT.version = '1.6.1';
     if (lead === 0) return '准时提醒';
     return lead % 60 === 0 ? '提前' + (lead / 60) + '小时' : '提前' + lead + '分钟';
   };
-  // 提醒锚点时刻（ms）：无有效时间/已完成 → 0
-  function remindBase(it) {
+  // 提醒锚点时刻（ms）：无有效时间/已完成 → 0；refDate 缺省=今天。
+  // 重复项锚点已过期（due 早于参考日）→ 从原 due 逐周期推进到 ≥ 参考日（2026-12-31 体检修复）：
+  // 原实现锚点永远停在原 due（过去时刻），到点未完成后的发生日既无原生闹钟也不再排程；
+  // 且不能拿今天当新锚点——周任务会漂到错误星期几，必须沿原发生日节奏推进。
+  // 无 guard 上限防脏数据（超长过期）死循环；历史发生日的错过提醒由 reminderAlarmsIn 按天重算补齐。
+  function remindBase(it, refDate) {
     if (!it || it.done) return 0;
-    var d = isDate(it.due) ? it.due : (it.rep ? store.nextOccur('', it.rep, todayStr()) : '');
+    var today = isDate(refDate) && refDate ? refDate : todayStr();
+    var d = isDate(it.due) ? it.due : '';
+    if (it.rep && (!d || d < today)) {
+      if (d) {
+        var o = d, guard = 0;
+        while (o < today && guard++ < 800) o = store.nextOccur(o, it.rep, o) || '';
+        if (!o || guard > 800) o = store.nextOccur('', it.rep, today); // 推进失败兜底：以参考日重锚
+        d = o;
+      } else {
+        d = store.nextOccur('', it.rep, today); // 无 due 无历史锚点：只能从参考日起算
+      }
+    }
     if (!isDate(d)) return 0;
     var t = isTime(it.st) ? it.st : '09:00';
     return new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8, 10),
@@ -873,12 +900,62 @@ window.MT.version = '1.6.1';
     out.sort(function (a, b) { return a.ts - b.ts; });
     return out;
   };
+  // 窗口内全部提醒（含历史发生日，2026-12-31 体检新增）：reminderAlarms 只按当前锚点算——
+  // 无 due 重复任务锚点恒在未来、过期重复项历史发生日已被重排，回看与多天排程都拿不到。
+  // 这里按 [fromTs,toTs] 覆盖到的每个自然日重算锚点（同一次发生去重），两个用途：
+  // ① 排程下发给原生（滚动 7 天未来锚点：APP 多天不打开，重复提醒照常触发）；
+  // ② 错过补提示回看（过去 24h 内各发生日）。
+  // id 含 ts：原生 PendingIntent 按 id.hashCode() 区分，同一条目多个发生日 id 相同会互相覆盖。
+  store.reminderAlarmsIn = function (fromTs, toTs) {
+    var seen = {}, out = [];
+    function collect(dayStr) {
+      store.lists.forEach(function (l) {
+        l.items.forEach(function (it) {
+          // 无 due 的重复项没有历史锚点，只在真实当天生成一次（否则窗口逐日迭代会把
+          // 周任务按每天重锚，7 天窗口排出 7 条闹钟）；回看窗口同样不补发（与旧版一致）
+          if (it.rep && !isDate(it.due) && dayStr !== todayStr()) return;
+          var base = remindBase(it, dayStr);
+          if (!base) return;
+          normRemind(it.remind).forEach(function (lead) {
+            var ts = base - lead * 60000;
+            if (ts < fromTs || ts > toTs) return;
+            var key = l.id + '_' + it.id + '_' + lead + '_' + ts;
+            if (seen[key]) return;
+            seen[key] = 1;
+            out.push({
+              id: l.id + '_' + it.id + '_' + lead + '_' + ts, ts: ts,
+              title: it.text.slice(0, 40),
+              body: (l.name ? l.name + ' · ' : '') + MT.remindLabel(lead),
+              lid: l.id, iid: it.id
+            });
+          });
+        });
+      });
+    }
+    // 从窗口前一日开始枚举（2026-12-31 体检修正）：collect(D) 产出「≥D 的首个发生日」，
+    // 首日 D0 自身的发生日须由 collect(D0-1) 生成，否则 24h 回看拿不到当天的错过提醒
+    var d = new Date(fromTs);
+    d.setDate(d.getDate() - 1);
+    d.setHours(0, 0, 0, 0);
+    while (d.getTime() <= toTs) {
+      collect(d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2));
+      d.setDate(d.getDate() + 1);
+    }
+    out.sort(function (a, b) { return a.ts - b.ts; });
+    return out;
+  };
   // 排程（APP 内有效）；首次有提醒时顺带申请 Android 13+ 通知权限（每设备只问一次）
   function scheduleReminders() {
     try {
       if (window.AndroidBridge && AndroidBridge.setReminders) {
-        var alarms = store.reminderAlarms();
-        AndroidBridge.setReminders(JSON.stringify(alarms));
+        // 滚动 7 天未来锚点（2026-12-31 体检）：旧版只排当前锚点，APP 几天不打开后
+        // 重复任务就没有后续闹钟；一次下发一周量，重开 APP 即刷新窗口
+        var alarms = store.reminderAlarmsIn(Date.now(), Date.now() + 7 * 864e5);
+        var r = AndroidBridge.setReminders(JSON.stringify(alarms));
+        if (r && r.indexOf && r.indexOf('err:') === 0) console.warn('[mt] 提醒排程失败: ' + r);
+        else console.info('[mt] 提醒排程: ' + r + '，通知权限=' + (localStorage.getItem('mt_notif_perm') || '未知') +
+          '，精确闹钟=' + (localStorage.getItem('mt_alarm_exact') === '0' ? '未授权(可能延迟)' : '已授权'));
+        MT.refreshReminderEnv();
         if (alarms.length && AndroidBridge.notifPermission && !localStorage.getItem('mt_notif_asked')) {
           localStorage.setItem('mt_notif_asked', '1');
           AndroidBridge.notifPermission();
@@ -886,6 +963,16 @@ window.MT.version = '1.6.1';
       }
     } catch (e) { /* 原生层异常不影响页面 */ }
   }
+  // 原生提醒环境快照（通知权限/精确闹钟授权）落 localStorage，供提醒设置页展示提示与「去设置」；
+  // 无桥环境（NAS 网页端）不写，页面按浏览器 Notification 能力自行兜底
+  MT.refreshReminderEnv = function () {
+    try {
+      if (!(window.AndroidBridge && AndroidBridge.reminderEnv)) return;
+      var env = JSON.parse(AndroidBridge.reminderEnv() || '{}');
+      if (env.notif) localStorage.setItem('mt_notif_perm', env.notif);
+      localStorage.setItem('mt_alarm_exact', env.exact ? '1' : '0');
+    } catch (e) { /* 忽略 */ }
+  };
 
   /* ---------- 同步接入 ---------- */
   if (window.XJSync) {

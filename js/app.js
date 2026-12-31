@@ -779,10 +779,24 @@
     // 开关与选择独立：关 = chips 置灰；开 = 可多选（点灰 chip 直接开启并选中），
     // 空选保存 = 不提醒。上限 3 个，超出 toast 拒绝。
     var rwc = null;
+    // 原生提醒环境提示行（2026-12-31）：通知权限被拒 / 精确闹钟未授权时给出原因与设置入口，
+    // 不主动反复弹窗；无 AndroidBridge（NAS 网页端）不显示，网页端由浏览器 Notification 兜底
+    function remindEnvHint() {
+      if (!(window.AndroidBridge && AndroidBridge.reminderEnv)) return '';
+      var rows = '';
+      if (localStorage.getItem('mt_notif_perm') === 'denied') {
+        rows += '<div class="tp-warn">系统通知权限已被拒绝，提醒不会弹出。<button type="button" id="tpNotifSet">去开启通知</button></div>';
+      }
+      if (localStorage.getItem('mt_alarm_exact') === '0') {
+        rows += '<div class="tp-warn">未授权「闹钟和提醒」，到点可能延迟数分钟。<button type="button" id="tpExactSet">去授权</button></div>';
+      }
+      return rows;
+    }
     function remindHtml() {
       if (!rwc) rwc = { on: tp.remind.length > 0, list: tp.remind.slice() };
       return headHtml('提醒') +
-        '<div class="tp-tip">到点通过系统通知提醒；最多可设置 3 个提醒</div>' +
+        '<div class="tp-tip">到点通过系统通知提醒；最多可设置 3 个提醒。APP 关闭/重启后仍有效，开机自动恢复</div>' +
+        remindEnvHint() +
         '<div class="tp-row" data-rmt="toggle">' +
         '<span class="tp-rowmain"><b>是否提醒</b></span>' +
         '<span class="tp-switch' + (rwc.on ? ' on' : '') + '"><i></i></span></div>' +
@@ -795,6 +809,14 @@
         '<button type="button" id="tpRmOk" class="btn primary">保存</button></div>';
     }
     function bindRemind(body) {
+      var ns = document.getElementById('tpNotifSet');
+      if (ns) ns.addEventListener('click', function () {
+        try { AndroidBridge.openNotifSettings(); } catch (e) { toast('无法打开系统设置'); }
+      });
+      var es = document.getElementById('tpExactSet');
+      if (es) es.addEventListener('click', function () {
+        try { AndroidBridge.openExactAlarmSettings(); } catch (e) { toast('无法打开系统设置'); }
+      });
       body.querySelector('[data-rmt="toggle"]').addEventListener('click', function () {
         rwc.on = !rwc.on;
         paint();
@@ -866,7 +888,11 @@
         });
       });
       document.getElementById('tpRepRow').addEventListener('click', function () { readInputs(); tp.page = 'rep'; paint(); });
-      document.getElementById('tpRemindRow').addEventListener('click', function () { readInputs(); rwc = null; tp.page = 'remind'; paint(); });
+      document.getElementById('tpRemindRow').addEventListener('click', function () {
+        readInputs(); rwc = null;
+        if (window.MT && MT.refreshReminderEnv) MT.refreshReminderEnv(); // 进提醒页前刷新权限/闹钟快照
+        tp.page = 'remind'; paint();
+      });
       $('tpClear').addEventListener('click', function () { onOk({ tmode: '', due: '', st: '', et: '', rep: '', remind: [] }); });
       $('tpOk').addEventListener('click', function () { onOk(collect()); });
     }
@@ -1435,11 +1461,42 @@
       window.XJSync.onChange = render;
       window.XJSync.init();
     }
-    window.addEventListener('focus', render);
+    // 回前台/聚焦：先从 localStorage 重载 store（桌面快捷新增弹窗与本页同进程不同 WebView，
+    // 弹窗写入只有 reload 才可见），再重绘——修复「组件＋新增后 APP 页看不到新条目」
+    window.addEventListener('focus', function () { if (S.reload) S.reload(); render(); });
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden) render();
+      if (!document.hidden) { if (S.reload) S.reload(); render(); }
     });
     startRemindPoll();
+    notifyMissedReminders();
+  }
+
+  /* ---------- 错过提醒补提示（2026-12-31）----------
+   * 原生闹钟对已过去的时间不排程（静默跳过）；打开页面时对过去 24h 内到点但未完成的事项
+   * 做一次性聚合 toast（不补发系统通知防打扰），并计入 mt_remind_fired 防重复提示。
+   */
+  function notifyMissedReminders() {
+    try {
+      if (!S.reminderAlarms) return;
+      var now = Date.now();
+      // 含历史发生日（2026-12-31 体检）：无 due 重复任务锚点恒在未来、过期项已重排，
+      // reminderAlarms 回看拿不到它们的错过发生日 → 用 reminderAlarmsIn 按天重算
+      var scan = S.reminderAlarmsIn || S.reminderAlarms;
+      var missed = scan.call(S, now - 864e5, now).filter(function (a) { return a.ts <= now; });
+      if (!missed.length) return;
+      var KEY = 'mt_remind_fired';
+      var st = {};
+      try { st = JSON.parse(localStorage.getItem(KEY) || '{}'); } catch (e) { st = {}; }
+      var day = new Date().toDateString();
+      if (st.day !== day) st = { day: day, ids: [] };
+      var pending = missed.filter(function (a) { return st.ids.indexOf(a.id) < 0; });
+      if (!pending.length) return;
+      pending.forEach(function (a) { st.ids.push(a.id); });
+      while (st.ids.length > 200) st.ids.shift(); // 与轮询路径同口径截断，防长期膨胀
+      try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { /* 配额满忽略 */ }
+      var first = pending[0] ? pending[0].title : '';
+      toast('⏰ 有 ' + pending.length + ' 条错过的提醒：' + first + (pending.length > 1 ? ' 等' : ''), 5000);
+    } catch (e) { /* 静默 */ }
   }
 
   /* ---------- 提醒轮询兜底（NAS 网页端 / 普通浏览器）----------
