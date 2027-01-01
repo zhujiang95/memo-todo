@@ -26,7 +26,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.MT = window.MT || {};
-window.MT.version = '1.6.5';
+window.MT.version = '1.6.6';
 
 (function () {
   'use strict';
@@ -955,7 +955,8 @@ window.MT.version = '1.6.5';
         if (r && r.indexOf && r.indexOf('err:') === 0) console.warn('[mt] 提醒排程失败: ' + r);
         else console.info('[mt] 提醒排程: ' + r + '，通知权限=' + (localStorage.getItem('mt_notif_perm') || '未知') +
           '，精确闹钟=' + (localStorage.getItem('mt_alarm_exact') === '0' ? '未授权(可能延迟)' : '已授权'));
-        MT.refreshReminderEnv();
+        // quad-add.html 弹窗页不加载 app.js（MT 未定义），防御后再刷环境快照（2027-01-01）
+        if (window.MT && MT.refreshReminderEnv) MT.refreshReminderEnv();
         if (alarms.length && AndroidBridge.notifPermission && !localStorage.getItem('mt_notif_asked')) {
           localStorage.setItem('mt_notif_asked', '1');
           AndroidBridge.notifPermission();

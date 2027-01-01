@@ -1288,15 +1288,18 @@
 
   /* ---------- 提醒调度日志（2026-12-31 提醒修复）----------
    * 读取原生 reminder_log.json 最近记录（环形 ≤200 条），排查「权限已开但没弹通知」：
-   * set=全量下发 reg=已注册 skip=过期跳过 ok=触发已发 fail=失败(info=原因) cancel=撤销旧任务。
+   * set=全量下发 reg=已注册 skip=过期跳过 fire=到期触发 ok=通知已发
+   * fail=失败(info=原因) cancel=撤销旧任务。
    * 仅 APP 内可用（无桥环境入口卡片整个隐藏）；一次全量重排会写多条 reg，属预期。
+   * 有 reg 无 fire/ok = 闹钟没响（多为电池策略拦截）；fire 有 ok 无 = 触发了但通知没发出。
    */
   function sheetRemindLog() {
     var arr = [];
     try { arr = JSON.parse(AndroidBridge.reminderLog() || '[]'); } catch (e) { arr = []; }
     var TYPE = {
       set: ['下发', '#7AA2E8'], reg: ['注册', '#3FAE78'], skip: ['过期跳', '#999'],
-      ok: ['已触发', '#3FAE78'], fail: ['失败', '#E0604A'], cancel: ['撤销', '#E0A34A']
+      fire: ['到期触发', '#7AA2E8'], ok: ['已触发', '#3FAE78'],
+      fail: ['失败', '#E0604A'], cancel: ['撤销', '#E0A34A']
     };
     function fmtTs(ts) {
       var d = new Date(ts);
@@ -1314,10 +1317,12 @@
         '<span class="rl-main">' + esc(o.id || '—') +
         (extra.length ? '<i>' + esc(extra.join(' · ')) + '</i>' : '') + '</span></div>';
     });
-    if (!rows) rows = '<div class="f-sub">暂无调度记录：给事项设一个提醒后回来看</div>';
+    if (!rows) rows = '<div class="f-sub">暂无调度记录：给事项设一个提醒后回来看；' +
+      '若一直为空，请确认 APP 已升级到 2.1.17+（旧版本无日志能力），' +
+      '或在桌面小组件快捷新增后先打开一次主应用完成首次注册</div>';
     openSheet('<div class="f-title">提醒调度日志</div>' +
-      '<div class="f-sub">最近 50 条（新→旧）。reg=注册 ok=触发已发 fail=失败原因 skip=过期跳过；' +
-      '有 reg 无 ok/fail = 闹钟没触发（多为电池策略拦截）</div>' +
+      '<div class="f-sub">最近 50 条（新→旧）。reg=注册 fire=到期触发 ok=通知已发 ' +
+      'fail=失败原因 skip=过期跳过；有 reg 无 fire/ok = 闹钟没触发（多为电池策略拦截）</div>' +
       '<div class="rl-list">' + rows + '</div>' +
       '<button id="fCloseLog" class="btn block">关闭</button>');
     $('sheetBody').addEventListener('click', function (e) {
