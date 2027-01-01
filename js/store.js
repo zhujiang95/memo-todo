@@ -952,8 +952,12 @@ window.MT.version = '1.6.6';
         // 重复任务就没有后续闹钟；一次下发一周量，重开 APP 即刷新窗口
         var alarms = store.reminderAlarmsIn(Date.now(), Date.now() + 7 * 864e5);
         var r = AndroidBridge.setReminders(JSON.stringify(alarms));
+        /* v1.6.6 调度日志补全（需求：保存提醒/注册/取消/到期触发全程可查）：
+         * JS 侧记录保存(set)下发明细；注册(reg)/到期(fire)/已发(ok)/失败(fail)/撤销(cancel)
+         * 由原生 reminder_log.json 环形日志承载（提醒设置页可查），双层日志互相印证 */
         if (r && r.indexOf && r.indexOf('err:') === 0) console.warn('[mt] 提醒排程失败: ' + r);
-        else console.info('[mt] 提醒排程: ' + r + '，通知权限=' + (localStorage.getItem('mt_notif_perm') || '未知') +
+        else console.info('[mt] 提醒排程: 下发 ' + alarms.length + ' 条（7 天窗口），原生返回 ' + r +
+          '，通知权限=' + (localStorage.getItem('mt_notif_perm') || '未知') +
           '，精确闹钟=' + (localStorage.getItem('mt_alarm_exact') === '0' ? '未授权(可能延迟)' : '已授权'));
         // quad-add.html 弹窗页不加载 app.js（MT 未定义），防御后再刷环境快照（2027-01-01）
         if (window.MT && MT.refreshReminderEnv) MT.refreshReminderEnv();

@@ -994,12 +994,19 @@
         if (!(tp.rep && typeof tp.rep === 'object')) tp.rep = { unit: 'week', n: 1, wk: [new Date().getDay()] };
       } else tp.rep = rep;
       readInputs();
+      /* v1.6.6 提醒配置丢失修复：仅选时刻未选日期的一次性设置 → due 兜底为今天
+       * （与四象限列表「仅时间点用今天兜底」排序口径一致）。
+       * 原实现 due/rep 全空时 remind 被静默清空、remindBase 也无锚点永不排程——
+       * 表现为"设置提醒成功，到点不触发，重新打开变回不提醒"。
+       * 兜底后提醒有真实锚点（今天@时刻）可注册排程；时刻已过则排程按过去跳过，不延迟触发。 */
+      var due = tp.due;
+      if (!due && tp.tmode !== 'allday' && (tp.st || tp.et) && !tp.rep) due = S.todayStr();
       return {
-        tmode: tp.tmode, due: tp.due,
+        tmode: tp.tmode, due: due,
         st: tp.tmode === 'allday' ? '' : (tp.st || ''),
         et: tp.tmode === 'range' ? (tp.et || '') : '',
         rep: tp.rep,
-        remind: (tp.due || tp.rep) ? tp.remind.slice() : [] // 无日期也无重复 = 无提醒锚点，一并清空
+        remind: (due || tp.rep) ? tp.remind.slice() : [] // 无日期也无重复 = 无提醒锚点，一并清空
       };
     }
     function open() { tp.page = 'main'; paint(); }
@@ -1138,12 +1145,16 @@
     if (!it) return;
     var curQ = [0, 1, 2, 3].indexOf(it.q) >= 0 ? it.q : 1;
     var line = window.MT.fmtTimeLine ? MT.fmtTimeLine(it, S.todayStr()) : '';
+    /* v1.6.6 回显增强：时间按钮带出提醒状态（此前只显示时间行，设了提醒也看不见，
+     * 用户误以为"配置被重置"） */
+    var remindTxt = (window.MT && Array.isArray(it.remind) && it.remind.length)
+      ? (line ? ' · ' : '') + '⏰ ' + it.remind.map(MT.remindLabel).join('、') : '';
     openSheet(
       '<div class="f-title">编辑条目</div>' +
       '<div class="f-field"><input id="fText" class="f-input" maxlength="100" value="' + esc(it.text) + '"></div>' +
       '<div class="f-field"><label>时间 / 重复</label>' +
-      '<button type="button" id="eiTime" class="btn block ei-time' + (line ? '' : ' muted') + '">' +
-      (line ? esc(line) : '未设置 · 点击设置') + '</button></div>' +
+      '<button type="button" id="eiTime" class="btn block ei-time' + (line || remindTxt ? '' : ' muted') + '">' +
+      (line || remindTxt ? esc(line + remindTxt) : '未设置 · 点击设置') + '</button></div>' +
       '<div class="f-field"><label>象限</label>' + quadChips(curQ) + '</div>' +
       '<div class="f-field"><label>角色</label>' + rolePickHtml(it.roleId) + '</div>' +
       '<div class="f-acts2"><button id="fToggle" class="btn">' + (it.done ? '标为未完成' : '标为已完成') + '</button>' +
