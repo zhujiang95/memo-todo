@@ -26,7 +26,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.MT = window.MT || {};
-window.MT.version = '1.6.6';
+window.MT.version = '1.6.7';
 
 (function () {
   'use strict';
@@ -852,6 +852,30 @@ window.MT.version = '1.6.6';
     if (lead === 0) return '准时提醒';
     return lead % 60 === 0 ? '提前' + (lead / 60) + '小时' : '提前' + lead + '分钟';
   };
+  /* 提醒状态（2027-01-01 v1.6.7，复用规范见 .doc/工作区开发规范.md 第 10 章）：
+   * 纯时间推导，不落任何持久化「已过期」字段——多端同步零成本、旧数据天然兼容。
+   * 'done' 已完成（done 优先，手动完成后不再判过期）| 'overdue' 已过期
+   *   （提醒锚点已过且未完成：due 早于今天，或今天带时刻且当前已过 st；
+   *    重复项按存储 due 判——历史发生日未完成即过期，完成时自动生成下一次解除）；
+   * 'pending' 待提醒（未来/当天未到点）| '' 无时间信息（不参与过期展示）。
+   * now 可传 Date/ms，缺省当前时刻。 */
+  MT.remindState = function (it, now) {
+    it = it || {};
+    if (it.done) return 'done';
+    var d = isDate(it.due) ? it.due : '';
+    if (!d) return '';
+    var today = todayStr();
+    if (d > today) return 'pending';
+    if (d < today) return 'overdue';
+    if (it.tmode === 'allday' || !isTime(it.st)) return 'pending'; // 全天/无时刻按整天，当天不算过期
+    var t = (now instanceof Date) ? now : new Date(typeof now === 'number' ? now : Date.now());
+    return (pad2(t.getHours()) + ':' + pad2(t.getMinutes())) >= it.st ? 'overdue' : 'pending';
+  };
+  // 新建默认提醒（2027-01-01 需求三）：开启 + 准时（[0]，提醒时间=事项时间）。
+  // cur.remind 是数组 → 原样保留（旧事项编辑不覆盖旧配置，含明确关闭的空数组）
+  MT.remindInit = function (cur) {
+    return Array.isArray(cur && cur.remind) ? cur.remind.slice() : [0];
+  };
   // 提醒锚点时刻（ms）：无有效时间/已完成 → 0；refDate 缺省=今天。
   // 重复项锚点已过期（due 早于参考日）→ 从原 due 逐周期推进到 ≥ 参考日（2026-12-31 体检修复）：
   // 原实现锚点永远停在原 due（过去时刻），到点未完成后的发生日既无原生闹钟也不再排程；
@@ -890,7 +914,7 @@ window.MT.version = '1.6.6';
           if (ts <= since) return;
           out.push({
             id: l.id + '_' + it.id + '_' + lead, ts: ts,
-            title: it.text.slice(0, 40),
+            title: it.text, // v1.6.7：通知标题=事项全文（≤100），不再截 40 字（需求：通知携带完整内容）
             body: (l.name ? l.name + ' · ' : '') + MT.remindLabel(lead),
             lid: l.id, iid: it.id
           });
@@ -924,7 +948,7 @@ window.MT.version = '1.6.6';
             seen[key] = 1;
             out.push({
               id: l.id + '_' + it.id + '_' + lead + '_' + ts, ts: ts,
-              title: it.text.slice(0, 40),
+              title: it.text, // v1.6.7：同上，全文标题（原生 notifyItem 另有空值兜底）
               body: (l.name ? l.name + ' · ' : '') + MT.remindLabel(lead),
               lid: l.id, iid: it.id
             });

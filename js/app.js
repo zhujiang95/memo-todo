@@ -216,7 +216,7 @@
             '<span class="td-check" data-act="toggle">' + (it.done ? '✓' : '') + '</span>' +
             '<span class="td-text">' + hl(it.text, q) + '</span>' +
             (rn ? '<span class="td-role" style="background:' + roleColorOf(it.roleId) + '">' + esc(rn) + '</span>' : '') +
-            dueBadge(it.due) +
+            dueBadge(it) +
             '</div>';
         });
         html += '</div>';
@@ -236,12 +236,13 @@
     var r = roleId ? S.role(roleId) : null;
     return (r && !r.del) ? r.color : '#9aa';
   }
-  // 截止日徽标：📅 MM-DD；已过期红、当天橙、其余随正文色（无 due 返回空）；颜色走 CSS 变量适配暗夜
-  function dueBadge(due) {
-    if (!due) return '';
-    var t = S.todayStr();
-    var cls = due < t ? ' overdue' : (due === t ? ' today' : '');
-    return '<span class="due-badge' + cls + '">📅 ' + due.slice(5) + '</span>';
+  // 截止日徽标：📅 MM-DD；过期红（v1.6.7 按 MT.remindState 锚点判，已完成不再标红）/
+  //   当天橙 / 其余随正文色；颜色走 CSS 变量适配暗夜（无 due 返回空）
+  function dueBadge(it) {
+    if (!it || !it.due) return '';
+    var rst = window.MT.remindState ? MT.remindState(it) : '';
+    var cls = rst === 'overdue' ? ' overdue' : (it.due === S.todayStr() ? ' today' : '');
+    return '<span class="due-badge' + cls + '">📅 ' + it.due.slice(5) + '</span>';
   }
 
   /* ---------- 渲染：便签页 ---------- */
@@ -335,16 +336,20 @@
   function quadRowHtml(r, doneView) {
     var it = r.item;
     var line = window.MT.fmtTimeLine ? MT.fmtTimeLine(it, S.todayStr()) : '';
+    // v1.6.7 过期三态（MT.remindState 纯时间推导）：已过期红+「已过期」徽标 / 当天橙 / 其余随正文。
+    // 含「当天过点未完成」（09:00 的事项 10:00 看）——旧规则只看日期，漏掉当天过点；
+    // 重复项按存储 due 判，历史发生日未完成即过期，完成时自动生成下一次解除
+    var rst = window.MT.remindState ? MT.remindState(it) : '';
     var tCls = '';
     if (line && !it.done) {
-      if (it.due && it.due < S.todayStr()) tCls = ' overdue'; // 过期未完成（重复事项会自动续期，不标红）
+      if (rst === 'overdue') tCls = ' overdue';
       else if (it.due === S.todayStr()) tCls = ' today';
     }
     return '<div class="q-row" data-lid="' + r.listId + '" data-iid="' + it.id + '">' +
       '<span class="td-check" data-act="qtoggle">' + (doneView && it.done ? '✓' : '') + '</span>' +
       '<span class="q-main"><span class="q-list">' + esc(r.listName) + '</span>' +
       '<span class="q-text' + (it.done ? ' did' : '') + '">' + esc(it.text) + '</span>' +
-      (line ? '<span class="q-time' + tCls + '">' + esc(line) + '</span>' : '') +
+      (line ? '<span class="q-time' + tCls + '">' + (tCls === ' overdue' ? '<i class="ov-tag">已过期</i>' : '') + esc(line) + '</span>' : '') +
       '</span></div>';
   }
 
@@ -623,7 +628,9 @@
       tmode: ['point', 'range', 'allday'].indexOf(cur.tmode) >= 0 ? cur.tmode : 'point',
       due: /^\d{4}-\d{2}-\d{2}$/.test(cur.due || '') ? cur.due : '',
       st: cur.st || '', et: cur.et || '', rep: cur.rep || '',
-      remind: Array.isArray(cur.remind) ? cur.remind.slice() : [],
+      remind: window.MT.remindInit ? MT.remindInit(cur) : (Array.isArray(cur.remind) ? cur.remind.slice() : [0]),
+      // v1.6.7 默认提醒（MT.remindInit）：新建（cur 无 remind）默认开启+准时；
+      //   cur.remind 是数组（旧事项/明确关闭）→ 原样保留不覆盖
       y: today.getFullYear(), m: today.getMonth(),
       wk: [], page: 'main' // wk：任意多天临时选择；page：main|rep|wk|custom|remind
     };
@@ -1149,12 +1156,14 @@
      * 用户误以为"配置被重置"） */
     var remindTxt = (window.MT && Array.isArray(it.remind) && it.remind.length)
       ? (line ? ' · ' : '') + '⏰ ' + it.remind.map(MT.remindLabel).join('、') : '';
+    // v1.6.7 回显过期状态：锚点已过未完成 → 时间按钮前缀「⚠已过期」，进详情即可见
+    var ovPre = (window.MT.remindState && MT.remindState(it) === 'overdue') ? '⚠已过期 · ' : '';
     openSheet(
       '<div class="f-title">编辑条目</div>' +
       '<div class="f-field"><input id="fText" class="f-input" maxlength="100" value="' + esc(it.text) + '"></div>' +
       '<div class="f-field"><label>时间 / 重复</label>' +
       '<button type="button" id="eiTime" class="btn block ei-time' + (line || remindTxt ? '' : ' muted') + '">' +
-      (line || remindTxt ? esc(line + remindTxt) : '未设置 · 点击设置') + '</button></div>' +
+      (line || remindTxt ? esc(ovPre + line + remindTxt) : '未设置 · 点击设置') + '</button></div>' +
       '<div class="f-field"><label>象限</label>' + quadChips(curQ) + '</div>' +
       '<div class="f-field"><label>角色</label>' + rolePickHtml(it.roleId) + '</div>' +
       '<div class="f-acts2"><button id="fToggle" class="btn">' + (it.done ? '标为未完成' : '标为已完成') + '</button>' +
@@ -1318,15 +1327,28 @@
       return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
     }
     var rows = '';
+    // v1.6.7：日志条目反查事项内容（id = lid_iid_lead[_ts]，前两段查 store；条目已删回退裸 id）
+    function itemTextOf(rid) {
+      var pp = String(rid || '').split('_');
+      if (pp.length < 2) return '';
+      var lid = pp[0], iid = pp[1], text = '';
+      S.lists.some(function (l) {
+        if (l.id !== lid) return false;
+        return l.items.some(function (x) { if (x.id === iid) { text = x.text; return true; } return false; });
+      });
+      return text;
+    }
     arr.slice(-50).reverse().forEach(function (o) { // 最近 50 条，最新在上
       var ty = TYPE[o.t] || [o.t || '?', '#999'];
-      var extra = [];
-      if (o.at) extra.push('提醒@' + fmtTs(o.at));
-      if (o.info) extra.push(String(o.info));
+      var txt = itemTextOf(o.id);
+      var subs = [];
+      if (txt && o.id) subs.push(o.id);
+      if (o.at) subs.push('提醒@' + fmtTs(o.at));
+      if (o.info) subs.push(String(o.info));
       rows += '<div class="rl-row"><span class="rl-t">' + fmtTs(o.ts) + '</span>' +
         '<span class="rl-badge" style="background:' + ty[1] + '">' + esc(ty[0]) + '</span>' +
-        '<span class="rl-main">' + esc(o.id || '—') +
-        (extra.length ? '<i>' + esc(extra.join(' · ')) + '</i>' : '') + '</span></div>';
+        '<span class="rl-main">' + esc(txt || o.id || '—') +
+        (subs.length ? '<i>' + esc(subs.join(' · ')) + '</i>' : '') + '</span></div>';
     });
     if (!rows) rows = '<div class="f-sub">暂无调度记录：给事项设一个提醒后回来看；' +
       '若一直为空，请确认 APP 已升级到 2.1.17+（旧版本无日志能力），' +

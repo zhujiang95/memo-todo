@@ -612,10 +612,12 @@ html[data-theme="dark"] .note-card { border-color: rgba(255, 255, 255, .12); }
 
 /* ===== 四象限小组件配套（2026-12-28）：时间行 / 快速记录面板 / 时间选择面板 / 象限外观编辑 =====
  * 全部走公共变量，暗夜由 theme-dark.css 覆盖变量自动适配，不写死浅色值。 */
-/* 象限内时间行（标题下方小字；过期红/今天橙；重复事项自动续期不标红） */
+/* 象限内时间行（标题下方小字；v1.6.7 过期=锚点已过未完成：红+徽标 / 今天橙） */
 .q-time { display: block; font-size: 10.5px; color: var(--muted); line-height: 1.4; margin-top: 1px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .q-time.overdue { color: var(--due-overdue); }
 .q-time.today { color: var(--due-today); }
+/* 「已过期」小徽标（时间行行首；底色走 --due-overdue，暗夜经 theme-dark 变量自动适配） */
+.ov-tag { font-style: normal; flex: none; font-size: 10px; line-height: 1; color: #fff; background: var(--due-overdue); border-radius: 4px; padding: 2px 4px; margin-right: 4px; vertical-align: 1px; }
 /* 停用象限薄卡（页面隐藏内容，点击恢复启用） */
 .quad-cell.off { padding: 10px 12px; opacity: .68; cursor: pointer; }
 .qc-off-tag { float: right; font-size: 10px; color: var(--muted); border: 1px dashed var(--line); border-radius: 999px; padding: 1px 7px; }
