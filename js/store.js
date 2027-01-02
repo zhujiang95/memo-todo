@@ -26,7 +26,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.MT = window.MT || {};
-window.MT.version = '1.7.1';
+window.MT.version = '1.8.0';
 
 (function () {
   'use strict';
@@ -528,6 +528,66 @@ window.MT.version = '1.7.1';
       return ny + '-' + pad2(nm) + '-' + pad2(nd);
     }
   };
+  /* 重复项「本周期应到期日」（v1.8.0 过期判定周期规则，'YYYY-MM-DD'；无 rep 返回 due）：
+   *  - 每天 / 每 n 天：今天（n>1 沿 due 推进到最后一个 ≤ 今天的发生日）
+   *  - 每周（含自定义每周几 wk[]）：本周（周一起）内该星期几；多个时取「≤ 今天的最近一个」，
+   *    本周选中日全在今天之后 → 取本周最早选中日（未到 → 不算过期）
+   *  - 每月：本月内 due 的日（月末钳制，31 号遇 2 月按 28/29）→ 当月该日已过即过期，次月 1 日自动复位
+   *  - 每年：本年 due 的月日（2/29 平年钳制 2/28）
+   *  - 自定义间隔 n>1（每 n 周/月/年）：沿 due 推进到最后一个 ≤ 今天的发生日
+   * 与 mini-family/js/widget-data.js overdueOf、Java XjtWidgetUtil.ovOf 三端同口径（改判定三处同步）。
+   * 纯函数、不落库：旧数据天然兼容，多端同步零成本。 */
+  store.cycDue = function (it, today) {
+    var rep = normRep(it && it.rep);
+    var due = isDate(it && it.due) ? it.due : '';
+    if (!rep) return due;
+    today = isDate(today) && today ? today : todayStr();
+    var base = due || today; // 无 due 以今天为锚（与提醒锚点一致）
+    var unit = rep.unit || rep;
+    // 字符串规则 daily/weekly/monthly/yearly → 统一成单位，后面只按单位分支
+    if (unit === 'daily') unit = 'day';
+    else if (unit === 'weekly') unit = 'week';
+    else if (unit === 'monthly') unit = 'month';
+    else if (unit === 'yearly') unit = 'year';
+    var n = (rep.unit ? rep.n : 1) || 1;
+    var bm = +base.slice(5, 7), bd = +base.slice(8, 10);
+    var ty = +today.slice(0, 4), tm = +today.slice(5, 7);
+    function dim(y, m) { return new Date(y, m, 0).getDate(); }
+    function mk(y, m, d) { return y + '-' + pad2(m) + '-' + pad2(Math.min(d, dim(y, m))); }
+    function wdOf(s) { return new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)).getDay(); }
+    function shiftDays(s, days) {
+      var dt = new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10) + days);
+      return dt.getFullYear() + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
+    }
+    // 自定义间隔：沿规则推进到最后一个 ≤ today 的发生日（guard 防脏数据死循环）
+    function lastOcc() {
+      var cur = base, next = '', guard = 0;
+      while (guard++ < 800) {
+        next = store.nextOccur(base, { unit: unit, n: n }, cur);
+        if (!next || next > today) break;
+        cur = next;
+      }
+      return cur;
+    }
+    if (unit === 'day') return n === 1 ? today : lastOcc();
+    if (unit === 'week') {
+      var isCustomWk = Array.isArray(rep.wk) && rep.wk.length > 0;
+      if (!isCustomWk && n > 1) return lastOcc(); // 每 n 周：按间隔推进
+      var wks = isCustomWk ? rep.wk : [wdOf(base)];
+      var mon = shiftDays(today, -((wdOf(today) + 6) % 7)); // 本周一
+      var pick = '', first = '';
+      for (var i = 0; i < 7; i++) {
+        var d0 = shiftDays(mon, i);
+        if (wks.indexOf(wdOf(d0)) < 0) continue;
+        if (!first) first = d0;
+        if (d0 <= today) pick = d0; // 升序遍历 → 得到「≤ 今天的最近一个」
+      }
+      return pick || first || mon;
+    }
+    if (unit === 'month') return n === 1 ? mk(ty, tm, bd) : lastOcc();
+    if (unit === 'year') return n === 1 ? mk(ty, bm, bd) : lastOcc();
+    return due;
+  };
   store.itemToggle = function (listId, itemId) {
     var l = store.list(listId);
     if (!l) return;
@@ -852,28 +912,37 @@ window.MT.version = '1.7.1';
     if (lead === 0) return '准时提醒';
     return lead % 60 === 0 ? '提前' + (lead / 60) + '小时' : '提前' + lead + '分钟';
   };
-  /* 提醒状态（2027-01-02 v1.7.1 统一口径，复用规范见 .doc/工作区开发规范.md 第 10 章）：
+  /* 提醒状态（v1.8.0 周期规则；v1.7.1 统一口径）：
    * 纯时间推导，不落任何持久化「已过期」字段——多端同步零成本、旧数据天然兼容。
    * 判定标准：未完成 + 当前时间已超过提醒时间 = 过期。
-   * 'done' 已完成（done 优先，手动完成后不再判过期）| 'overdue' 已过期
-   *   （有合法 due：due 早于今天，或今天带时刻且当前已过 st；
-   *    无 due 但有时间信息（tmode/st/rep，如「每天 09:00」重复项、旧数据仅时刻项）：
-   *    以「今天」为锚点，非全天且有时刻且当前已过 st 即过期，全天/无时刻当天不判过期；
-   *    完全无时间信息返回 ''）；
-   * 'pending' 待提醒（未来/当天未到点）| '' 无时间信息（不参与过期展示）。
+   * 'done' 已完成（done 优先，手动完成后不再判过期）| 'overdue' 已过期 | 'pending' 待提醒
+   *   | '' 无时间信息（不参与过期展示）。
+   * 有重复规则时先取「本周期应到期日」store.cycDue 再比较（v1.8.0，改前由于 due 早于今天就永远过期）：
+   *   固定时间：当天已过设定时刻=过期；
+   *   每月循环：本月该日已到且超过设定时刻=过期，未到该日=待提醒（次月自动复位）；
+   *   每周/每年同理（本周该星期几 / 本年该月日）；每天=今天；自定义间隔按发生日推进；
+   *   重复项起始日（due）晚于今天 → 待提醒。
+   * 无 due 但有时间信息（tmode/st/rep，如「每天 09:00」重复项、旧数据仅时刻项）：
+   *   以「今天」为锚点，非全天且有时刻且当前已过 st 即过期，全天/无时刻当天不判过期；
    * 与 widget-data.js overdueOf、Java XjtWidgetUtil.ovOf 三端同口径（改判定三处同步）。
-   * now 可传 Date/ms，缺省当前时刻。 */
+   * now 可传 Date/ms，缺省当前时刻（全走本地时区，不做 UTC 字符串比较）。 */
   MT.remindState = function (it, now) {
     it = it || {};
     if (it.done) return 'done';
-    var d = isDate(it.due) ? it.due : '';
     var tmode = it.tmode || '';
     var stOk = isTime(it.st);
+    var hasRep = !!normRep(it.rep);
     var today = todayStr();
-    if (!d) {
-      if (!tmode && !stOk && !it.rep) return ''; // 无任何时间信息
+    var d = isDate(it.due) ? it.due : '';
+    if (d && d > today) return 'pending'; // 首日未到（含重复项起始日未到）
+    if (!d && !hasRep) {
+      if (!tmode && !stOk) return ''; // 无任何时间信息
       if (tmode === 'allday' || !stOk) return 'pending'; // 全天/无时刻：当天不判过期
-      d = today; // 仅时间/重复项：锚点今天
+      d = today; // 仅时间/旧数据：锚点今天
+    }
+    if (hasRep) {
+      var cd = store.cycDue(it, today); // 本周期应到期日
+      if (cd) d = cd; else if (!d) d = today;
     }
     if (d > today) return 'pending';
     if (d < today) return 'overdue';
