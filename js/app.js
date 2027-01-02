@@ -1597,6 +1597,7 @@
     });
     startRemindPoll();
     notifyMissedReminders();
+    quadOverdueWatch(); // 四象限过期红实时巡检（v2.7.0，见函数头注释）
   }
 
   /* ---------- 错过提醒补提示（2026-12-31）----------
@@ -1670,6 +1671,39 @@
     }
     setInterval(check, 20000);
     setTimeout(check, 1500);
+  }
+
+  /* ---------- 四象限过期红实时巡检（v2.7.0，v2.8.0 加强）----------
+   * remindState 是渲染时纯时间推导：页面停留时跨过提醒时刻或跨天，没有任何数据变更事件
+   * 会触发重绘，时间行的红色不会自己出现。这里 15s 扫一次四象限当前视图的过期签名
+   * （当天日期 + 视图档 + 各条目 done/overdue 归类），变化才整页重绘——平时零开销，
+   * 也绝不打断输入中的弹层（sheet 是独立浮层，不受主区重绘影响）；
+   * 切回前台/窗口获得焦点时立即补扫一次（防后台定时器被冻结错过跨点）。
+   * render() 内已有 XJWidget.push()，重绘同时重建小组件快照，页面/组件同步生效。 */
+  function quadOverdueWatch() {
+    var lastSig = null;
+    function scan() {
+      try {
+        if (state.tab !== 'quad' || document.visibilityState !== 'visible') return;
+        var doneView = state.quadView === 'done';
+        var sig = S.todayStr() + '|' + state.quadView + '|' + (state.roleQuad || '') + '|';
+        var agg = S.quadrantItems(state.roleQuad, doneView);
+        [0, 1, 2, 3].forEach(function (q) {
+          agg[q].forEach(function (r) {
+            sig += r.item.done ? 'D' : (window.MT.remindState && MT.remindState(r.item) === 'overdue' ? 'O' : 'W');
+          });
+          sig += '|';
+        });
+        if (lastSig === null) { lastSig = sig; return; } // 首轮记基线，避免开页多余重绘
+        if (sig !== lastSig) { lastSig = sig; render(); }
+      } catch (e) { /* 轮询异常静默 */ }
+    }
+    setInterval(scan, 15000);
+    setTimeout(scan, 1500);
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') scan();
+    });
+    window.addEventListener('focus', scan);
   }
 
   document.addEventListener('DOMContentLoaded', init);

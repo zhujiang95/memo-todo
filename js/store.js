@@ -26,7 +26,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.MT = window.MT || {};
-window.MT.version = '1.6.9';
+window.MT.version = '1.7.1';
 
 (function () {
   'use strict';
@@ -852,22 +852,32 @@ window.MT.version = '1.6.9';
     if (lead === 0) return '准时提醒';
     return lead % 60 === 0 ? '提前' + (lead / 60) + '小时' : '提前' + lead + '分钟';
   };
-  /* 提醒状态（2027-01-01 v1.6.7，复用规范见 .doc/工作区开发规范.md 第 10 章）：
+  /* 提醒状态（2027-01-02 v1.7.1 统一口径，复用规范见 .doc/工作区开发规范.md 第 10 章）：
    * 纯时间推导，不落任何持久化「已过期」字段——多端同步零成本、旧数据天然兼容。
+   * 判定标准：未完成 + 当前时间已超过提醒时间 = 过期。
    * 'done' 已完成（done 优先，手动完成后不再判过期）| 'overdue' 已过期
-   *   （提醒锚点已过且未完成：due 早于今天，或今天带时刻且当前已过 st；
-   *    重复项按存储 due 判——历史发生日未完成即过期，完成时自动生成下一次解除）；
+   *   （有合法 due：due 早于今天，或今天带时刻且当前已过 st；
+   *    无 due 但有时间信息（tmode/st/rep，如「每天 09:00」重复项、旧数据仅时刻项）：
+   *    以「今天」为锚点，非全天且有时刻且当前已过 st 即过期，全天/无时刻当天不判过期；
+   *    完全无时间信息返回 ''）；
    * 'pending' 待提醒（未来/当天未到点）| '' 无时间信息（不参与过期展示）。
+   * 与 widget-data.js overdueOf、Java XjtWidgetUtil.ovOf 三端同口径（改判定三处同步）。
    * now 可传 Date/ms，缺省当前时刻。 */
   MT.remindState = function (it, now) {
     it = it || {};
     if (it.done) return 'done';
     var d = isDate(it.due) ? it.due : '';
-    if (!d) return '';
+    var tmode = it.tmode || '';
+    var stOk = isTime(it.st);
     var today = todayStr();
+    if (!d) {
+      if (!tmode && !stOk && !it.rep) return ''; // 无任何时间信息
+      if (tmode === 'allday' || !stOk) return 'pending'; // 全天/无时刻：当天不判过期
+      d = today; // 仅时间/重复项：锚点今天
+    }
     if (d > today) return 'pending';
     if (d < today) return 'overdue';
-    if (it.tmode === 'allday' || !isTime(it.st)) return 'pending'; // 全天/无时刻按整天，当天不算过期
+    if (tmode === 'allday' || !stOk) return 'pending'; // 全天/无时刻按整天，当天不算过期
     var t = (now instanceof Date) ? now : new Date(typeof now === 'number' ? now : Date.now());
     return (pad2(t.getHours()) + ':' + pad2(t.getMinutes())) >= it.st ? 'overdue' : 'pending';
   };
