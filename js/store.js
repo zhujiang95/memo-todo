@@ -26,7 +26,7 @@
  * 备份导出：AndroidBridge.saveBackup(json, fileName)
  */
 window.MT = window.MT || {};
-window.MT.version = '1.6.8';
+window.MT.version = '1.6.9';
 
 (function () {
   'use strict';

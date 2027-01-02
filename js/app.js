@@ -1327,7 +1327,7 @@
       return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
     }
     var rows = '';
-    // v1.6.7：日志条目反查事项内容（id = lid_iid_lead[_ts]，前两段查 store；条目已删回退裸 id）
+    // 日志自带事项内容（v2.6.6 Java 埋点带 title）；旧条目/缺失时回退 id 反查（id = lid_iid_lead[_ts]）
     function itemTextOf(rid) {
       var pp = String(rid || '').split('_');
       if (pp.length < 2) return '';
@@ -1340,9 +1340,9 @@
     }
     arr.slice(-50).reverse().forEach(function (o) { // 最近 50 条，最新在上
       var ty = TYPE[o.t] || [o.t || '?', '#999'];
-      var txt = itemTextOf(o.id);
+      var txt = o.title || itemTextOf(o.id);
       var subs = [];
-      if (txt && o.id) subs.push(o.id);
+      if (!o.title && txt && o.id) subs.push(o.id);
       if (o.at) subs.push('提醒@' + fmtTs(o.at));
       if (o.info) subs.push(String(o.info));
       rows += '<div class="rl-row"><span class="rl-t">' + fmtTs(o.ts) + '</span>' +
@@ -1350,11 +1350,30 @@
         '<span class="rl-main">' + esc(txt || o.id || '—') +
         (subs.length ? '<i>' + esc(subs.join(' · ')) + '</i>' : '') + '</span></div>';
     });
+    // 环境快照（v2.6.6）：通知权限/精确闹钟/电池白名单/通知渠道——「不触发」的环境因素一眼可见
+    var env = '';
+    try { env = (window.AndroidBridge && AndroidBridge.reminderEnv) ? AndroidBridge.reminderEnv() : ''; } catch (e2) { env = ''; }
+    var envHtml = '';
+    if (env) {
+      try {
+        var ev = JSON.parse(env);
+        function yn(v) { return v ? '✓' : '✕'; }
+        var parts = [
+          '通知权限 ' + (ev.notif === 'granted' ? '✓' : '✕ 未授权'),
+          '精确闹钟 ' + yn(ev.exact),
+          '电池白名单 ' + yn(ev.battery),
+          '通知渠道 ' + (ev.channel === 'on' ? '✓' : ev.channel === 'off' ? '✕ 已关闭' : '—')
+        ];
+        envHtml = '<div class="f-sub" style="margin:0 14px 8px">环境自查：' + esc(parts.join(' · ')) +
+          (ev.notif !== 'granted' || !ev.battery || ev.channel === 'off' || !ev.exact
+            ? '　（✕ 项是提醒不触发的常见原因，去「提醒设置」逐项修复）' : '') + '</div>';
+      } catch (e3) { /* 环境解析失败不挡日志列表 */ }
+    }
     if (!rows) rows = '<div class="f-sub">暂无调度记录：给事项设一个提醒后回来看；' +
       '若一直为空，请确认 APP 已升级到 2.1.17+（旧版本无日志能力），' +
       '或在桌面小组件快捷新增后先打开一次主应用完成首次注册</div>';
-    openSheet('<div class="f-title">提醒调度日志</div>' +
-      '<div class="f-sub">最近 50 条（新→旧）。reg=注册 fire=到期触发 ok=通知已发 ' +
+    openSheet('<div class="f-title">提醒调度日志</div>' + envHtml +
+      '<div class="f-sub" style="margin:0 14px 8px">最近 50 条（新→旧）。reg=注册 fire=到期触发 ok=通知已发 ' +
       'fail=失败原因 skip=过期跳过；有 reg 无 fire/ok = 闹钟没触发（多为电池策略拦截）</div>' +
       '<div class="rl-list">' + rows + '</div>' +
       '<button id="fCloseLog" class="btn block">关闭</button>');
